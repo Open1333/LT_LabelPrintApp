@@ -918,9 +918,9 @@ namespace RickyLabelPrintApp
 
             dgvSavedPdfs.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
 
-            dgvSavedPdfs.Columns.Add(new DataGridViewCheckBoxColumn { Name = "SelectPrint", HeaderText = "Select", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 54 });
-            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "OrderNo", HeaderText = "Prod Order", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 90 });
-            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "ReleaseDate", HeaderText = "Release Date", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 105 });
+            dgvSavedPdfs.Columns.Add(new DataGridViewCheckBoxColumn { Name = "SelectPrint", HeaderText = "Select", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 60 });
+            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "OrderNo", HeaderText = "Prod Order", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells, MinimumWidth = 95 });
+            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "ReleaseDate", HeaderText = "Release Date", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells, MinimumWidth = 115 });
             dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "PrintState", HeaderText = "Status", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
             dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "FilePath", HeaderText = "Path", Visible = false });
 
