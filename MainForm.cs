@@ -404,6 +404,7 @@ namespace RickyLabelPrintApp
             Controls.Add(rootLayout);
 
             ApplyUserRoleUi();
+            RefreshSavedPdfTable(); // <-- Add this line so Operator sees Release Dates on startup
         }
 
         private sealed class UserActivityMessageFilter : IMessageFilter
@@ -817,8 +818,8 @@ namespace RickyLabelPrintApp
                 RowCount = 1,
                 Margin = new Padding(0, 2, 0, 8)
             };
-            midSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34f));
-            midSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 66f));
+            midSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+            midSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
             midSplit.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             var grpPdfList = new GroupBox
@@ -915,9 +916,12 @@ namespace RickyLabelPrintApp
             dgvSavedPdfs.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(241, 245, 249);
             dgvSavedPdfs.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(249, 250, 251);
 
+            dgvSavedPdfs.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+
             dgvSavedPdfs.Columns.Add(new DataGridViewCheckBoxColumn { Name = "SelectPrint", HeaderText = "Select", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 54 });
-            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "OrderNo", HeaderText = "Prod Order", FillWeight = 55 });
-            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "PrintState", HeaderText = "Status", FillWeight = 45 });
+            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "OrderNo", HeaderText = "Prod Order", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 90 });
+            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "ReleaseDate", HeaderText = "Release Date", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 105 });
+            dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "PrintState", HeaderText = "Status", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
             dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "FilePath", HeaderText = "Path", Visible = false });
 
             dgvSavedPdfs.SelectionChanged += (s, e) =>
@@ -1581,7 +1585,7 @@ namespace RickyLabelPrintApp
             dgvBatchOrders.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Process", HeaderText = "Run", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 50 });
             dgvBatchOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "ExcelRow", HeaderText = "No.", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 55 });
             dgvBatchOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "OrderNo", HeaderText = "Production Order", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 145 });
-            dgvBatchOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "Release", HeaderText = "Release", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 105 }); // <-- MOVED RIGHT BESIDE PRODUCTION ORDER!
+            dgvBatchOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "Release", HeaderText = "Release", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 120 });
             dgvBatchOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "Material", HeaderText = "Material / Customer", FillWeight = 40 });
             dgvBatchOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "SysStatus", HeaderText = "Sys.Status", FillWeight = 28 });
             dgvBatchOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "Status", HeaderText = "OMS Batch Status", FillWeight = 24 });
@@ -1683,7 +1687,6 @@ namespace RickyLabelPrintApp
             try
             {
                 if (!File.Exists(BATCH_STATE_FILE)) return;
-
                 string json = File.ReadAllText(BATCH_STATE_FILE);
                 var state = JsonSerializer.Deserialize<SavedBatchState>(json);
                 if (state == null) return;
@@ -1693,7 +1696,13 @@ namespace RickyLabelPrintApp
                 dgvBatchOrders.Rows.Clear();
 
                 foreach (var r in state.Rows)
-                    dgvBatchOrders.Rows.Add(r.Process, r.RowNo, r.OrderNo, r.Release, r.Material, r.SysStatus, r.Status);
+                {
+                    string rel = DateTime.TryParse(r.Release, out DateTime dt)
+                        ? dt.ToString("dd-MMM-yyyy", System.Globalization.CultureInfo.InvariantCulture)
+                        : r.Release;
+
+                    dgvBatchOrders.Rows.Add(r.Process, r.RowNo, r.OrderNo, rel, r.Material, r.SysStatus, r.Status);
+                }
 
                 if (state.Rows.Count > 0)
                 {
@@ -1702,6 +1711,7 @@ namespace RickyLabelPrintApp
                     int sent = state.Rows.Count(x => x.Status.Contains("✅"));
                     int failed = state.Rows.Count(x => x.Status.Contains("❌"));
                     UpdateBatchBanner($"📂 Restored {state.Rows.Count} orders ({sent} Sent, {failed} Failed) from previous session.", false, "green");
+                    RefreshSavedPdfTable();
                 }
             }
             catch { }
@@ -2016,7 +2026,6 @@ namespace RickyLabelPrintApp
                 Title = "Select Production Order Excel File",
                 Filter = "Excel Workbook (*.xlsx;*.xlsm)|*.xlsx;*.xlsm|CSV Files (*.csv)|*.csv"
             };
-
             if (ofd.ShowDialog() != DialogResult.OK) return;
 
             RunWithLoading("Reading Production Orders...", () =>
@@ -2042,7 +2051,10 @@ namespace RickyLabelPrintApp
                                     ? $"{cols.ElementAt(5).Trim('"')} | {cols.ElementAt(4).Trim('"')}"
                                     : "";
                                 string sysStat = cols.Length > 8 ? cols.ElementAt(8).Trim('"') : "";
-                                string colK = cols.Length > 10 ? cols.ElementAt(10).Trim('"').Trim() : "";
+                                string rawColK = cols.Length > 10 ? cols.ElementAt(10).Trim('"').Trim() : "";
+                                string colK = DateTime.TryParse(rawColK, out DateTime csvDt)
+                                    ? csvDt.ToString("dd-MMM-yyyy", System.Globalization.CultureInfo.InvariantCulture)
+                                    : rawColK;
 
                                 dgvBatchOrders.Rows.Add(true, loadedCount + 1, colB, colK, custOrMat.Trim(' ', '|'), sysStat, "Pending");
                                 loadedCount++;
@@ -2055,6 +2067,8 @@ namespace RickyLabelPrintApp
                     }
                     else
                     {
+                        _lookup.LoadSapExportReleaseDates(ofd.FileName);
+
                         using var fs = new FileStream(ofd.FileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                         using var wb = new ClosedXML.Excel.XLWorkbook(fs);
                         var ws = wb.Worksheet(1);
@@ -2083,12 +2097,14 @@ namespace RickyLabelPrintApp
                         }
                     }
 
-                    string loadedDate = DateTime.Now.ToString("dd MMM yyyy, hh:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+                    string loadedDate = DateTime.Now.ToString("dd-MMM-yyyy, hh:mm tt", System.Globalization.CultureInfo.InvariantCulture);
                     lblBatchFile.Text = $"{Path.GetFileName(ofd.FileName)} ({loadedCount} orders | Loaded: {loadedDate})";
                     lblBatchFile.ForeColor = Color.DarkGreen;
+
                     AppendBatchLog($"📂 Loaded {loadedCount} production orders from '{Path.GetFileName(ofd.FileName)}' on {loadedDate} (skipped {skippedRows} header/empty rows).");
                     UpdateBatchBanner($"✅ Loaded {loadedCount} Production Orders. Ready to print via OMS.", false, "green");
                     SaveBatchState();
+                    RefreshSavedPdfTable();
                 }
                 catch (Exception ex)
                 {
@@ -2097,21 +2113,19 @@ namespace RickyLabelPrintApp
                 }
             });
         }
-
         private static string FormatExcelDateCell(ClosedXML.Excel.IXLCell cell)
         {
             if (cell == null || cell.IsEmpty()) return "";
+
             if (cell.DataType == ClosedXML.Excel.XLDataType.DateTime)
-                return cell.GetDateTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                return cell.GetDateTime().ToString("dd-MMM-yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
             string raw = cell.GetValue<string>().Trim();
             if (DateTime.TryParse(raw, out DateTime dt))
-                return dt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                return dt.ToString("dd-MMM-yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
             return raw;
         }
-
-
         private static string NormalizeOrderText(string raw)
         {
             string val = (raw ?? "").Trim().Trim('"');
@@ -2668,38 +2682,39 @@ namespace RickyLabelPrintApp
             if (string.IsNullOrEmpty(orderNo))
             {
                 string raw = parsed.GetValueOrDefault("raw_text", "");
-                var m = System.Text.RegularExpressions.Regex.Match(raw, @"Ord\s*No\.?\s*[:\r\n\s]+(\d{6,10})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var m = System.Text.RegularExpressions.Regex.Match(
+                    raw,
+                    @"Ord\s*No\.?\s*[:\r\n\s]+(\d{6,10})",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 if (m.Success) orderNo = m.Result("$1").Trim();
             }
 
             string finalFileName = !string.IsNullOrEmpty(orderNo) ? $"{orderNo}.pdf" : origAttName;
             string finalPath = Path.Combine(saveDir, finalFileName);
+            bool overwrote = File.Exists(finalPath);
 
-            if (File.Exists(finalPath))
-            {
-                DateTime existingTime = File.GetLastWriteTime(finalPath);
-                if (emailTime <= existingTime)
-                {
-                    AppendOmsSaverLog($"⏭️ Skipped older/duplicate: {origAttName} ({emailTime:g}) — {finalFileName} is already newer ({existingTime:g}).");
-                    return false;
-                }
-                try { File.Delete(finalPath); }
-                catch
-                {
-                    finalFileName = $"{orderNo}_{DateTime.Now:HHmmss}.pdf";
-                    finalPath = Path.Combine(saveDir, finalFileName);
-                }
-            }
-
-            File.Move(tempFile, finalPath);
+            File.Move(tempFile, finalPath, overwrite: true);
             try { File.SetLastWriteTime(finalPath, emailTime); } catch { }
 
-            string timeStr = DateTime.Now.ToString("dd MMM yyyy, hh:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+            string timeStr = DateTime.Now.ToString("dd-MMM-yyyy, hh:mm tt", System.Globalization.CultureInfo.InvariantCulture);
             string matInfo = string.IsNullOrEmpty(matNo) ? tmpl : $"{matNo} ({tmpl})";
-            dgvOmsSaved.Rows.Insert(0, timeStr, string.IsNullOrEmpty(orderNo) ? "Unknown" : orderNo, finalFileName, matInfo, origAttName, finalPath);
-            AppendOmsSaverLog($"✅ Saved & Renamed: {origAttName}  -->  {finalFileName}");
+
+            dgvOmsSaved.Rows.Insert(
+                0,
+                timeStr,
+                string.IsNullOrEmpty(orderNo) ? "Unknown" : orderNo,
+                finalFileName,
+                matInfo,
+                origAttName,
+                finalPath);
+
+            AppendOmsSaverLog(overwrote
+                ? $"♻️ Overwrote existing file: {origAttName}  -->  {finalFileName}"
+                : $"✅ Saved & Renamed: {origAttName}  -->  {finalFileName}");
+
             return true;
         }
+
         private dynamic? FindOutlookOmsFolder(dynamic ns, string folderName)
         {
             // 1. Check directly under Inbox (e.g., Inbox -> "SAP OMS Prints")
@@ -3428,27 +3443,41 @@ namespace RickyLabelPrintApp
             }
             catch { }
         }
+        private string GetReleaseDateForOrder(string orderNo)
+        {
+            if (string.IsNullOrWhiteSpace(orderNo)) return "";
 
+            string cleanOrder = orderNo.Trim().TrimStart('0');
+            string rawDate = _lookup.LookupReleaseDate(orderNo);
+
+            if (string.IsNullOrEmpty(rawDate) && dgvBatchOrders != null && !dgvBatchOrders.IsDisposed)
+            {
+                foreach (DataGridViewRow r in dgvBatchOrders.Rows)
+                {
+                    if (r.IsNewRow) continue;
+                    string batchOrd = (r.Cells["OrderNo"].Value?.ToString() ?? "").Trim();
+                    if (string.Equals(batchOrd, orderNo.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(batchOrd.TrimStart('0'), cleanOrder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rawDate = r.Cells["Release"].Value?.ToString()?.Trim() ?? "";
+                        break;
+                    }
+                }
+            }
+
+            if (DateTime.TryParse(rawDate, out DateTime dt))
+                return dt.ToString("dd-MMM-yyyy", System.Globalization.CultureInfo.InvariantCulture);
+
+            return rawDate;
+        }
         private void RefreshSavedPdfTable()
         {
             if (dgvSavedPdfs == null || dgvSavedPdfs.IsDisposed) return;
             UpdatePrintFolderStatus();
             EnsurePdfFolderWatcher();
-
             string folder = GetCleanTargetDir();
             var previouslyChecked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var previousStatus = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (DataGridViewRow r in dgvSavedPdfs.Rows)
-            {
-                string p = r.Cells["FilePath"].Value?.ToString() ?? "";
-                if (!string.IsNullOrEmpty(p))
-                {
-                    if (Convert.ToBoolean(r.Cells["SelectPrint"].Value ?? false))
-                        previouslyChecked.Add(p);
-                    previousStatus[p] = r.Cells["PrintState"].Value?.ToString() ?? "Ready";
-                }
-            }
 
             dgvSavedPdfs.Rows.Clear();
 
@@ -3465,8 +3494,9 @@ namespace RickyLabelPrintApp
                     : rawName;
 
                 bool chk = previouslyChecked.Contains(file);
+                string releaseDate = GetReleaseDateForOrder(orderDisplay);
                 string st = previousStatus.TryGetValue(file, out string? savedSt) ? savedSt : "Ready";
-                dgvSavedPdfs.Rows.Add(chk, orderDisplay, st, file);
+                dgvSavedPdfs.Rows.Add(chk, orderDisplay, releaseDate, st, file);
             }
 
             ApplyPdfSearchFilter();

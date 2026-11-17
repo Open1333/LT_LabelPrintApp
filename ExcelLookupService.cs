@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
 using System.IO;
@@ -12,6 +13,7 @@ namespace RickyLabelPrintApp
     {
         public DataTable DfMonthFd { get; private set; } = new DataTable();
         public DataTable DfCompany { get; private set; } = new DataTable();
+        public Dictionary<string, string> SapOrderReleaseDates { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
 
         public bool IsUsingCustomMonthFd { get; private set; } = false;
         public bool IsUsingCustomCompany { get; private set; } = false;
@@ -190,6 +192,85 @@ namespace RickyLabelPrintApp
             }
             catch { }
             return false;
+        }
+
+        /// <summary>
+        /// Loads the SAP Export Orders Excel sheet and maps Prod Order (Col B / "Order") -> Release Date (Col K / "Release").
+        /// </summary>
+        /// <summary>
+        /// Loads the SAP Export Orders Excel sheet and maps Prod Order (Col B / "Order") -> Release Date (Col K / "Release").
+        /// </summary>
+        public bool LoadSapExportReleaseDates(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                return false;
+
+            try
+            {
+                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var wb = new XLWorkbook(fs);
+                var ws = wb.Worksheet(1);
+
+                var headerRow = ws.FirstRowUsed();
+                if (headerRow == null) return false;
+
+                // Default to Column B (2) for Order and Column K (11) for Release, or match by header name
+                int orderCol = 2;
+                int releaseCol = 11;
+
+                foreach (var cell in headerRow.CellsUsed())
+                {
+                    string header = cell.GetValue<string>().Trim();
+                    if (header.Equals("Order", StringComparison.OrdinalIgnoreCase) ||
+                        header.Equals("Prod Order", StringComparison.OrdinalIgnoreCase))
+                    {
+                        orderCol = cell.Address.ColumnNumber;
+                    }
+                    else if (header.Equals("Release", StringComparison.OrdinalIgnoreCase))
+                    {
+                        releaseCol = cell.Address.ColumnNumber;
+                    }
+                }
+
+                foreach (var row in ws.RowsUsed().Where(r => r.RowNumber() > headerRow.RowNumber()))
+                {
+                    string prodOrder = row.Cell(orderCol).GetValue<string>().Trim();
+                    if (string.IsNullOrEmpty(prodOrder)) continue;
+
+                    var relCell = row.Cell(releaseCol);
+                    string releaseDate;
+                    if (relCell.DataType == XLDataType.DateTime)
+                    {
+                        releaseDate = relCell.GetDateTime().ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture);
+                    }
+                    else
+                    {
+                        string raw = relCell.GetValue<string>().Trim();
+                        releaseDate = DateTime.TryParse(raw, out DateTime parsedDt)
+                            ? parsedDt.ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture)
+                            : raw;
+                    }
+
+                    map[prodOrder] = releaseDate;
+                }
+
+                SapOrderReleaseDates = map;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Looks up the Release Date for a given Production Order from the loaded SAP export.
+        /// </summary>
+        public string LookupReleaseDate(string prodOrder)
+        {
+            if (string.IsNullOrWhiteSpace(prodOrder)) return "";
+            return SapOrderReleaseDates.TryGetValue(prodOrder.Trim(), out string? date) ? date : "";
         }
 
         /// <summary>
