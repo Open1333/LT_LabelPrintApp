@@ -645,9 +645,10 @@ namespace RickyLabelPrintApp
             mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             mainLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42f));  // Row 0: Clean Top Action Toolbar (never overlaps!)
             mainLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));  // Row 1: Template Badge (Left) + Folder Status & FD Month (Right)
-            mainLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));  // Row 2: Left PDF Table (34%) + Right Form Card (66%)
+            mainLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));  // Row 2: Left PDF Table (42%) + Right Form Card (58%)
             mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 3: Side-by-Side Zebra Printing (Left) + PDF Printing (Right)
             mainLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));  // Row 4: Bottom Status Banner
+
             parent.Controls.Add(mainLayout);
 
             // =================================================================
@@ -702,7 +703,47 @@ namespace RickyLabelPrintApp
             btnOpenPdfFolder.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
             btnOpenPdfFolder.Click += (s, e) =>
             {
-                Process.Start(new ProcessStartInfo(GetCleanTargetDir()) { UseShellExecute = true });
+                string targetDir = GetCleanTargetDir();
+                string? selectedPdfPath = !string.IsNullOrWhiteSpace(_currentPdfPath) && File.Exists(_currentPdfPath)
+                    ? _currentPdfPath
+                    : null;
+
+                if (selectedPdfPath == null)
+                {
+                    string selectedProdOrder = txtProdOrder.Text.Trim();
+                    if (!string.IsNullOrWhiteSpace(selectedProdOrder) && !string.IsNullOrWhiteSpace(targetDir))
+                    {
+                        string fileName = selectedProdOrder.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+                            ? selectedProdOrder
+                            : $"{selectedProdOrder}.pdf";
+
+                        string candidatePath = Path.Combine(targetDir, fileName);
+                        if (File.Exists(candidatePath))
+                        {
+                            selectedPdfPath = candidatePath;
+                        }
+                        else if (Directory.Exists(targetDir))
+                        {
+                            selectedPdfPath = Directory
+                                .EnumerateFiles(targetDir, $"*{selectedProdOrder}*.pdf", SearchOption.TopDirectoryOnly)
+                                .FirstOrDefault();
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(selectedPdfPath) && File.Exists(selectedPdfPath))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = $"/select,\"{Path.GetFullPath(selectedPdfPath)}\"",
+                        UseShellExecute = true
+                    });
+                }
+                else if (!string.IsNullOrWhiteSpace(targetDir) && Directory.Exists(targetDir))
+                {
+                    Process.Start(new ProcessStartInfo(targetDir) { UseShellExecute = true });
+                }
             };
 
             btnOpenPdf = new Button
@@ -745,7 +786,6 @@ namespace RickyLabelPrintApp
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Margin = new Padding(8, 2, 0, 0)
             };
-
             btnSettings.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
             btnSettings.Click += (s, e) =>
             {
@@ -779,6 +819,7 @@ namespace RickyLabelPrintApp
                 WrapContents = false,
                 Padding = new Padding(0, 1, 2, 0)
             };
+
             lblPrintFolderStatus = new Label
             {
                 AutoSize = true,
@@ -786,6 +827,7 @@ namespace RickyLabelPrintApp
                 Padding = new Padding(8, 3, 8, 3),
                 Margin = new Padding(0, 1, 14, 0)
             };
+
             var lblFdTitle = new Label
             {
                 Text = "Current FD Month:",
@@ -794,6 +836,7 @@ namespace RickyLabelPrintApp
                 AutoSize = true,
                 Margin = new Padding(0, 4, 4, 0)
             };
+
             lblFdMonth = new Label
             {
                 Text = "679",
@@ -802,14 +845,14 @@ namespace RickyLabelPrintApp
                 AutoSize = true,
                 Margin = new Padding(0)
             };
-            fdFlow.Controls.AddRange(new Control[] { lblPrintFolderStatus, lblFdTitle, lblFdMonth });
 
+            fdFlow.Controls.AddRange(new Control[] { lblPrintFolderStatus, lblFdTitle, lblFdMonth });
             statusRow.Controls.Add(lblPdfStatus);
             statusRow.Controls.Add(fdFlow);
             mainLayout.Controls.Add(statusRow, 0, 1);
 
             // =================================================================
-            // ROW 2: MAIN SPLIT — LEFT PDF ORDERS (34%) | RIGHT FORM FIELDS (66%)
+            // ROW 2: MAIN SPLIT — LEFT PDF ORDERS (42%) | RIGHT FORM FIELDS (58%)
             // =================================================================
             var midSplit = new TableLayoutPanel
             {
@@ -909,15 +952,12 @@ namespace RickyLabelPrintApp
                 BorderStyle = BorderStyle.FixedSingle,
                 GridColor = Color.FromArgb(225, 228, 232)
             };
-
             dgvSavedPdfs.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(241, 245, 249);
             dgvSavedPdfs.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(30, 41, 59);
             dgvSavedPdfs.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             dgvSavedPdfs.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(241, 245, 249);
             dgvSavedPdfs.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(249, 250, 251);
-
             dgvSavedPdfs.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
-
             dgvSavedPdfs.Columns.Add(new DataGridViewCheckBoxColumn { Name = "SelectPrint", HeaderText = "Select", AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 60 });
             dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "OrderNo", HeaderText = "Prod Order", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells, MinimumWidth = 95 });
             dgvSavedPdfs.Columns.Add(new DataGridViewTextBoxColumn { Name = "ReleaseDate", HeaderText = "Release Date", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells, MinimumWidth = 115 });
@@ -928,7 +968,6 @@ namespace RickyLabelPrintApp
             {
                 if (dgvSavedPdfs.CurrentRow == null || dgvSavedPdfs.CurrentRow.Index < 0) return;
                 int idx = dgvSavedPdfs.CurrentRow.Index;
-
                 for (int i = 0; i < dgvSavedPdfs.Rows.Count; i++)
                     dgvSavedPdfs.Rows[i].Cells["SelectPrint"].Value = (i == idx);
 
@@ -965,45 +1004,54 @@ namespace RickyLabelPrintApp
                 Padding = new Padding(14, 12, 14, 10),
                 Margin = new Padding(0)
             };
+
             var grid = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 ColumnCount = 4,
-                RowCount = 7
+                RowCount = 9
             };
+
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-            for (int r = 0; r < 7; r++)
-                grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
+
+            for (int r = 0; r < 9; r++)
+                grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
 
             txtProdOrder = AddLabeledRow(grid, 0, 0, "Prod Order:");
-            txtMatNo = AddLabeledRow(grid, 1, 0, "Material No:");
-            txtSalesOrder = AddLabeledRow(grid, 2, 0, "Sales Order:");
-            txtItemNo = AddLabeledRow(grid, 3, 0, "Item No:");
-            txtCustomerShort = AddLabeledRow(grid, 4, 0, "Customer (Short):");
-            txtCustomerPo = AddLabeledRow(grid, 5, 0, "Customer PO:");
+            txtMatNo = AddLabeledRow(grid, 0, 2, "Material No:");
+            txtSalesOrder = AddLabeledRow(grid, 1, 0, "Sales Order:");
+            txtItemNo = AddLabeledRow(grid, 1, 2, "Item No:");
+            txtCustomerShort = AddLabeledRow(grid, 2, 0, "Customer (Short):");
 
-            txtCustMat = AddLabeledRow(grid, 0, 2, "Customer Mat No:");
-            txtCustJob = AddLabeledRow(grid, 1, 2, "Customer Job No:");
+            // Full-width rows for long Customer PO, Customer Mat No & Customer Job No
+            txtCustomerPo = AddLabeledRow(grid, 3, 0, "Customer PO:");
+            grid.SetColumnSpan(txtCustomerPo, 3);
 
-            lblBsSize = new Label { Text = "BS Size / Header:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 6, 0), Visible = false };
-            txtBsSize = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 5, 4, 5), Visible = false };
+            txtCustMat = AddLabeledRow(grid, 4, 0, "Customer Mat No:");
+            grid.SetColumnSpan(txtCustMat, 3);
+
+            txtCustJob = AddLabeledRow(grid, 5, 0, "Customer Job No:");
+            grid.SetColumnSpan(txtCustJob, 3);
+
+            lblBsSize = new Label { Text = "BS Size / Header:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(2, 0, 6, 0), Visible = false };
+            txtBsSize = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 8, 4), Visible = false };
 
             lblBsLength = new Label { Text = "BS Length (mm):", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 6, 0), Visible = false };
-            txtBsLength = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 5, 4, 5), Visible = false };
+            txtBsLength = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 8, 4), Visible = false };
 
-            lblRunnerBlk = new Label { Text = "Runner BLK Qty:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 6, 0), Visible = false };
-            txtRunnerBlk = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 5, 4, 5), Visible = false };
+            lblRunnerBlk = new Label { Text = "Runner BLK Qty:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(2, 0, 6, 0), Visible = false };
+            txtRunnerBlk = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 8, 4), Visible = false };
 
             lblRailLength = new Label { Text = "Rail Length:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 6, 0), Visible = false };
-            txtRailLength = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 5, 4, 5), Visible = false };
+            txtRailLength = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 8, 4), Visible = false };
 
-            lblT1Length = new Label { Text = "T1 Length:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 6, 0), Visible = false };
-            txtT1Length = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 5, 4, 5), Visible = false };
+            lblT1Length = new Label { Text = "T1 Length:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(2, 0, 6, 0), Visible = false };
+            txtT1Length = new TextBox { Dock = DockStyle.Fill, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 8, 4), Visible = false };
 
             var clnPanel = new FlowLayoutPanel
             {
@@ -1015,7 +1063,8 @@ namespace RickyLabelPrintApp
             chkUseCln = new CheckBox { Text = "Include Runner Blk Qty 1:", AutoSize = true, Margin = new Padding(2, 5, 8, 0) };
             txtClnText = new TextBox { Text = "CLN", Width = 90, Margin = new Padding(0, 3, 0, 0) };
             clnPanel.Controls.AddRange(new Control[] { chkUseCln, txtClnText });
-            grid.Controls.Add(clnPanel, 0, 6);
+
+            grid.Controls.Add(clnPanel, 0, 8);
             grid.SetColumnSpan(clnPanel, 4);
 
             grpForm.Controls.Add(grid);
@@ -1050,6 +1099,7 @@ namespace RickyLabelPrintApp
                 Padding = new Padding(12, 8, 12, 10),
                 Margin = new Padding(0, 0, 8, 0)
             };
+
             var zplLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -1067,8 +1117,8 @@ namespace RickyLabelPrintApp
             var btnSwap = new Button { Text = "🔄 Swap Mode", AutoSize = true, MinimumSize = new Size(115, 29), BackColor = Color.White, FlatStyle = FlatStyle.Flat, Margin = new Padding(0, 1, 14, 0) };
             btnSwap.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
             btnSwap.Click += (s, e) => SwapQtyMode();
-            qtyFlow.Controls.AddRange(new Control[] { txtPrintCopies, btnSwap });
 
+            qtyFlow.Controls.AddRange(new Control[] { txtPrintCopies, btnSwap });
             qtyFlow.Controls.Add(new Label { Text = "Label Qty Text:", Font = new Font("Segoe UI", 9f, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
             txtOrderQty = new TextBox { Text = "0001", Width = 70, TextAlign = HorizontalAlignment.Center, Margin = new Padding(0, 3, 0, 0) };
             qtyFlow.Controls.Add(txtOrderQty);
@@ -1077,6 +1127,7 @@ namespace RickyLabelPrintApp
             ptrFlow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             ptrFlow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             ptrFlow.Controls.Add(new Label { Text = "Zebra Printer:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) }, 0, 0);
+
             cmbZebraPrinter = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 2, 0, 2) };
             cmbZebraPrinter.Items.AddRange(printers.ToArray());
             if (printers.Contains(_cfg.GetSelectedPrinter())) cmbZebraPrinter.SelectedItem = _cfg.GetSelectedPrinter();
@@ -1145,6 +1196,7 @@ namespace RickyLabelPrintApp
             zplLayout.Controls.Add(qtyFlow, 0, 0);
             zplLayout.Controls.Add(ptrFlow, 0, 1);
             zplLayout.Controls.Add(btnFlow, 0, 2);
+
             grpZpl.Controls.Add(zplLayout);
             bottomSplit.Controls.Add(grpZpl, 0, 0);
 
@@ -1158,6 +1210,7 @@ namespace RickyLabelPrintApp
                 Padding = new Padding(12, 8, 12, 10),
                 Margin = new Padding(0)
             };
+
             var docLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -1204,7 +1257,6 @@ namespace RickyLabelPrintApp
 
             grpDoc.Controls.Add(docLayout);
             bottomSplit.Controls.Add(grpDoc, 1, 0);
-
             mainLayout.Controls.Add(bottomSplit, 0, 3);
 
             // =================================================================
@@ -1215,7 +1267,6 @@ namespace RickyLabelPrintApp
 
             RefreshSavedPdfTable();
         }
-
         private TextBox AddLabeledRow(TableLayoutPanel grid, int row, int colOffset, string labelText)
         {
             int leftMargin = colOffset > 0 ? 12 : 2;
@@ -3049,26 +3100,24 @@ namespace RickyLabelPrintApp
 
             if (isBs)
             {
-                grid.Controls.Add(lblBsSize, 2, 2);
-                grid.Controls.Add(txtBsSize, 3, 2);
-                grid.Controls.Add(lblBsLength, 2, 3);
-                grid.Controls.Add(txtBsLength, 3, 3);
+                grid.Controls.Add(lblBsSize, 0, 6);
+                grid.Controls.Add(txtBsSize, 1, 6);
+                grid.Controls.Add(lblBsLength, 2, 6);
+                grid.Controls.Add(txtBsLength, 3, 6);
                 lblBsSize.Visible = txtBsSize.Visible = lblBsLength.Visible = txtBsLength.Visible = true;
             }
             else if (isRail)
             {
-                grid.Controls.Add(lblRunnerBlk, 2, 2);
-                grid.Controls.Add(txtRunnerBlk, 3, 2);
-                grid.Controls.Add(lblRailLength, 2, 3);
-                grid.Controls.Add(txtRailLength, 3, 3);
-                grid.Controls.Add(lblT1Length, 2, 4);
-                grid.Controls.Add(txtT1Length, 3, 4);
+                grid.Controls.Add(lblRunnerBlk, 0, 6);
+                grid.Controls.Add(txtRunnerBlk, 1, 6);
+                grid.Controls.Add(lblRailLength, 2, 6);
+                grid.Controls.Add(txtRailLength, 3, 6);
+                grid.Controls.Add(lblT1Length, 0, 7);
+                grid.Controls.Add(txtT1Length, 1, 7);
                 lblRunnerBlk.Visible = txtRunnerBlk.Visible = lblRailLength.Visible = txtRailLength.Visible = lblT1Length.Visible = txtT1Length.Visible = true;
             }
-
             grid.ResumeLayout(true);
         }
-
         private void OpenEmbeddedNlblInZebraDesigner()
         {
             string[] allTemplates =

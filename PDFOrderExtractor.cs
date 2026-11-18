@@ -153,6 +153,40 @@ namespace RickyLabelPrintApp
             if (poMatch.Success) data["customer_po"] = poMatch.Groups[1].Value.Trim();
 
             // 5. SO Text & Prod Order Text Parsing (Strictly inside Left Header before ===END_LEFT_HEADER===)
+            void ParseCustomerTextLine(string lineText)
+            {
+                // 1. Handle "MAT_NO;JOB : JOB_NO" format (e.g. "MMLB759320;JOB : 2026-0568A01; K RAMES KANNAN L3")
+                var jobDelimMatch = Regex.Match(lineText, @"^(.*?)\s*;\s*JOB\s*:\s*(.+)$", RegexOptions.IgnoreCase);
+                if (jobDelimMatch.Success)
+                {
+                    data["cust_mat_no"] = jobDelimMatch.Groups[1].Value.Trim(' ', ';', ':');
+                    string rawJob = jobDelimMatch.Groups[2].Value.Trim(' ', ';', ':');
+                    data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
+                }
+                // 2. Handle "MAT_NO;JOB_NO" format (e.g. "401100ST5975;FT4090")
+                else if (lineText.Contains(';'))
+                {
+                    var semiTokens = lineText.Split(new[] { ';' }, 2, StringSplitOptions.RemoveEmptyEntries);
+                    if (semiTokens.Length >= 1) data["cust_mat_no"] = semiTokens[0].Trim(' ', ';', ':');
+                    if (semiTokens.Length >= 2)
+                    {
+                        string rawJob = semiTokens[1].Trim(' ', ';', ':');
+                        data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
+                    }
+                }
+                // 3. Default space-split format
+                else
+                {
+                    var tokens = lineText.Split(new[] { ' ' }, 2, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length >= 1) data["cust_mat_no"] = tokens[0].Trim(' ', ';', ':');
+                    if (tokens.Length >= 2)
+                    {
+                        string rawJob = tokens[1].Trim(' ', ';', ':');
+                        data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
+                    }
+                }
+            }
+
             var soBlockMatch = Regex.Match(text, @"SO Text\s*:\s*([\s\S]*?)Prod\. Order Text");
             if (soBlockMatch.Success)
             {
@@ -164,12 +198,7 @@ namespace RickyLabelPrintApp
                         .Where(l => !string.IsNullOrEmpty(l) && l != ":")
                         .ToList();
                     if (lines.Any())
-                    {
-                        string soText = lines.Last();
-                        var tokens = soText.Split(new[] { ' ' }, 2, StringSplitOptions.RemoveEmptyEntries);
-                        if (tokens.Length >= 1) data["cust_mat_no"] = tokens[0].Trim(' ', ';', ':');
-                        if (tokens.Length >= 2) data["cust_job_no"] = tokens[1].Trim(' ', ';', ':');
-                    }
+                        ParseCustomerTextLine(lines.Last());
                 }
             }
 
@@ -186,12 +215,7 @@ namespace RickyLabelPrintApp
                             .Where(l => !string.IsNullOrEmpty(l) && l != ":")
                             .ToList();
                         if (lines.Any())
-                        {
-                            string prodText = lines.Last();
-                            var tokens = prodText.Split(new[] { ' ' }, 2, StringSplitOptions.RemoveEmptyEntries);
-                            if (tokens.Length >= 1) data["cust_mat_no"] = tokens[0].Trim();
-                            if (tokens.Length >= 2) data["cust_job_no"] = tokens[1].Trim();
-                        }
+                            ParseCustomerTextLine(lines.Last());
                     }
                 }
             }
@@ -248,10 +272,16 @@ namespace RickyLabelPrintApp
                 }
 
                 var lenMatch = Regex.Match(searchCorpus, @"[RL]\s*([\d\.]+)\s*MM", RegexOptions.IgnoreCase);
+                var commaMm = Regex.Match(searchCorpus, @",\s*([\d\.]+)\s*MM", RegexOptions.IgnoreCase);
+                var spaceMm = Regex.Match(searchCorpus, @"\s([\d\.]+)\s*MM\b", RegexOptions.IgnoreCase);
+                var commaL = Regex.Match(searchCorpus, @",\s*L\s*([\d\.]+)\b", RegexOptions.IgnoreCase);
                 var slashT1 = Regex.Match(searchCorpus, @"/([\d\.]+)\s*T1=", RegexOptions.IgnoreCase);
                 var explicitLen = Regex.Match(text, @"Length\s*:\s*([\d\,\.]+)\s*mm", RegexOptions.IgnoreCase);
 
                 if (lenMatch.Success) data["rail_length"] = FormatLen(lenMatch.Groups[1].Value);
+                else if (commaMm.Success) data["rail_length"] = FormatLen(commaMm.Groups[1].Value);
+                else if (spaceMm.Success) data["rail_length"] = FormatLen(spaceMm.Groups[1].Value);
+                else if (commaL.Success) data["rail_length"] = FormatLen(commaL.Groups[1].Value);
                 else if (slashT1.Success) data["rail_length"] = FormatLen(slashT1.Groups[1].Value);
                 else if (explicitLen.Success) data["rail_length"] = FormatLen(explicitLen.Groups[1].Value);
 
@@ -272,15 +302,13 @@ namespace RickyLabelPrintApp
             }
             else if (tmpl == "BALL SCREW ASSEMB.")
             {
-                // 1. First check matDescCorpus (e.g. "BALL SCREW ASSEMB. 16X10RX3") or "BALL SCREW 16X10RX3"
-                //    Pattern (\d+X[\d\,\.]+[A-Z]+[\d\,\.]+) matches "16X10RX3" and "8X2,5RX1,588" without "-3" nut suffix
                 var sizeMatch = Regex.Match(matDescCorpus, @"(\d+X[\d\,\.]+[A-Z]+[\d\,\.]+)");
                 if (!sizeMatch.Success)
                     sizeMatch = Regex.Match(text, @"BALL\s+SCREW(?:\s+ASSEMB\.)?\s+(\d+X[\w\,\.]+)", RegexOptions.IgnoreCase);
                 if (!sizeMatch.Success)
                     sizeMatch = Regex.Match(text, @"(\d+X[\d\,\.]+[A-Z]+[\d\,\.]+)");
                 if (!sizeMatch.Success)
-                    sizeMatch = Regex.Match(text, @"(\d+X[\w\,\.]+)"); // Excludes hyphen '-' so "-3" is never attached
+                    sizeMatch = Regex.Match(text, @"(\d+X[\w\,\.]+)");
 
                 if (sizeMatch.Success)
                     data["bs_size"] = sizeMatch.Groups[1].Value.Trim('.', ',');
@@ -334,11 +362,13 @@ namespace RickyLabelPrintApp
                 var rlMm = Regex.Match(searchCorpus, @"[RL]\s*([\d\.]+)\s*MM", RegexOptions.IgnoreCase);
                 var commaMm = Regex.Match(searchCorpus, @",\s*([\d\.]+)\s*MM", RegexOptions.IgnoreCase);
                 var slashT1 = Regex.Match(searchCorpus, @"/([\d\.]+)\s*T1=", RegexOptions.IgnoreCase);
+                var lEq = Regex.Match(searchCorpus, @"\bL\s*=\s*([\d\.]+)", RegexOptions.IgnoreCase);
                 var explicitLen = Regex.Match(searchCorpus, @"Length\s*:\s*([\d\,\.]+)\s*mm", RegexOptions.IgnoreCase);
 
                 if (rlMm.Success) data["rail_length"] = FormatLen(rlMm.Groups[1].Value);
                 else if (commaMm.Success) data["rail_length"] = FormatLen(commaMm.Groups[1].Value);
                 else if (slashT1.Success) data["rail_length"] = FormatLen(slashT1.Groups[1].Value);
+                else if (lEq.Success) data["rail_length"] = FormatLen(lEq.Groups[1].Value);
                 else if (explicitLen.Success) data["rail_length"] = FormatLen(explicitLen.Groups[1].Value);
 
                 var t1Match = Regex.Match(searchCorpus, @"T1\s*=\s*([\d\.]+)", RegexOptions.IgnoreCase);
