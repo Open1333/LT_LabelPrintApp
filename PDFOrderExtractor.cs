@@ -155,8 +155,8 @@ namespace RickyLabelPrintApp
             // 5. SO Text & Prod Order Text Parsing (Strictly inside Left Header before ===END_LEFT_HEADER===)
             void ParseCustomerTextLine(string lineText)
             {
-                // 1. Handle "MAT_NO;JOB : JOB_NO" format (e.g. "MMLB759320;JOB : 2026-0568A01; K RAMES KANNAN L3")
-                var jobDelimMatch = Regex.Match(lineText, @"^(.*?)\s*;\s*JOB\s*:\s*(.+)$", RegexOptions.IgnoreCase);
+                // 1. Handle "MAT_NO;JOB : JOB_NO" or "MAT_NO JOB : JOB_NO" format
+                var jobDelimMatch = Regex.Match(lineText, @"^(.*?)(?:\s*;\s*|\s+)JOB\s*:\s*(.+)$", RegexOptions.IgnoreCase);
                 if (jobDelimMatch.Success)
                 {
                     data["cust_mat_no"] = jobDelimMatch.Groups[1].Value.Trim(' ', ';', ':');
@@ -170,7 +170,7 @@ namespace RickyLabelPrintApp
                     if (semiTokens.Length >= 1) data["cust_mat_no"] = semiTokens[0].Trim(' ', ';', ':');
                     if (semiTokens.Length >= 2)
                     {
-                        string rawJob = semiTokens[1].Trim(' ', ';', ':');
+                        string rawJob = Regex.Replace(semiTokens[1].Trim(' ', ';', ':'), @"^JOB\s*:\s*", "", RegexOptions.IgnoreCase);
                         data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
                     }
                 }
@@ -181,7 +181,7 @@ namespace RickyLabelPrintApp
                     if (tokens.Length >= 1) data["cust_mat_no"] = tokens[0].Trim(' ', ';', ':');
                     if (tokens.Length >= 2)
                     {
-                        string rawJob = tokens[1].Trim(' ', ';', ':');
+                        string rawJob = Regex.Replace(tokens[1].Trim(' ', ';', ':'), @"^JOB\s*:\s*", "", RegexOptions.IgnoreCase);
                         data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
                     }
                 }

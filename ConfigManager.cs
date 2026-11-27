@@ -52,6 +52,16 @@ namespace RickyLabelPrintApp
         [JsonPropertyName("target_dir")]
         public string TargetDir { get; set; } = @"\\bosch.com\Dfsrb\DfsSG\DIV\DC\DCSG\SHARED_FA\Workshop\DCL-LT\label-LT\LabelApp\Production Order";
 
+        [JsonPropertyName("scanner_hardware_id")]
+        public string ScannerHardwareId { get; set; } = "VID_0581&PID_0215";
+
+        [JsonPropertyName("last_battery_text")]
+        public string LastBatteryText { get; set; } = "";
+
+        [JsonPropertyName("last_battery_check_time")]
+        public DateTime? LastBatteryCheckTime { get; set; } = null;
+
+
         private static string GetDefaultPath(string subFolderName)
         {
             // 1. If running on your dev PC where this path exists, keep using it:

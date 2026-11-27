@@ -21,12 +21,15 @@
 		<PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" />
 		<PackageReference Include="PdfPig" Version="0.1.16" />
 		<PackageReference Include="Microsoft.Identity.Client" Version="4.66.2" />
+		<PackageReference Include="System.Management" Version="11.0.0" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<!-- Embed Default Lookup Excel Files -->
+		<None Remove="battery_reserve_qr.png" />
 		<None Remove="Month FD.xlsx" />
 		<None Remove="Company_Name_Short_Format.xlsx" />
+		<EmbeddedResource Include="battery_reserve_qr.png" />
 		<EmbeddedResource Include="Month FD.xlsx" />
 		<EmbeddedResource Include="Company_Name_Short_Format.xlsx" />
 
