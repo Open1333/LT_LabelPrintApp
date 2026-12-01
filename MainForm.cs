@@ -87,6 +87,7 @@ namespace RickyLabelPrintApp
         {
             try
             {
+                if (Debugger.IsAttached) return;
                 string? envVer = Environment.GetEnvironmentVariable("ClickOnce_CurrentVersion");
                 var asmVer = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
                 string currentVerStr = !string.IsNullOrWhiteSpace(envVer)

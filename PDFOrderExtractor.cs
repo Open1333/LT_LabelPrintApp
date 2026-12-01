@@ -155,6 +155,14 @@ namespace RickyLabelPrintApp
             // 5. SO Text & Prod Order Text Parsing (Strictly inside Left Header before ===END_LEFT_HEADER===)
             void ParseCustomerTextLine(string lineText)
             {
+                // 0. Handle "Part No.: JLNSK20" (or "Part No: ...") inside SO Text / Prod. Order Text
+                var partNoMatch = Regex.Match(lineText, @"Part\s*No\.?\s*:\s*([A-Z0-9\-_]+)", RegexOptions.IgnoreCase);
+                if (partNoMatch.Success)
+                {
+                    data["cust_mat_no"] = partNoMatch.Groups[1].Value.Trim();
+                    return;
+                }
+
                 // 1. Handle "MAT_NO;JOB : JOB_NO" or "MAT_NO JOB : JOB_NO" format
                 var jobDelimMatch = Regex.Match(lineText, @"^(.*?)(?:\s*;\s*|\s+)JOB\s*:\s*(.+)$", RegexOptions.IgnoreCase);
                 if (jobDelimMatch.Success)
@@ -174,15 +182,18 @@ namespace RickyLabelPrintApp
                         data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
                     }
                 }
-                // 3. Default space-split format
+                // 3. Handle exact 2-token format (e.g. "MSC1182 57689-E4"), ignoring long plain-text notes
                 else
                 {
-                    var tokens = lineText.Split(new[] { ' ' }, 2, StringSplitOptions.RemoveEmptyEntries);
-                    if (tokens.Length >= 1) data["cust_mat_no"] = tokens[0].Trim(' ', ';', ':');
-                    if (tokens.Length >= 2)
+                    var tokens = lineText.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length == 1)
                     {
-                        string rawJob = Regex.Replace(tokens[1].Trim(' ', ';', ':'), @"^JOB\s*:\s*", "", RegexOptions.IgnoreCase);
-                        data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
+                        data["cust_mat_no"] = tokens[0].Trim(' ', ';', ':');
+                    }
+                    else if (tokens.Length == 2)
+                    {
+                        data["cust_mat_no"] = tokens.First().Trim(' ', ';', ':');
+                        data["cust_job_no"] = tokens.Last().Trim(' ', ';', ':');
                     }
                 }
             }
@@ -198,7 +209,7 @@ namespace RickyLabelPrintApp
                         .Where(l => !string.IsNullOrEmpty(l) && l != ":")
                         .ToList();
                     if (lines.Any())
-                        ParseCustomerTextLine(lines.Last());
+                        ParseCustomerTextLine(Regex.Replace(string.Join(" ", lines), @"\s{2,}", " ").Trim());
                 }
             }
 
@@ -215,7 +226,7 @@ namespace RickyLabelPrintApp
                             .Where(l => !string.IsNullOrEmpty(l) && l != ":")
                             .ToList();
                         if (lines.Any())
-                            ParseCustomerTextLine(lines.Last());
+                            ParseCustomerTextLine(Regex.Replace(string.Join(" ", lines), @"\s{2,}", " ").Trim());
                     }
                 }
             }
@@ -331,12 +342,14 @@ namespace RickyLabelPrintApp
                             .Select(l => l.Trim())
                             .Where(l => !string.IsNullOrEmpty(l) && l != ":")
                             .ToList();
-                        if (lines.Any()) data["cust_job_no"] = lines.Last();
+                        if (lines.Any())
+                            data["cust_job_no"] = Regex.Replace(string.Join(" ", lines), @"\s{2,}", " ").Trim();
                     }
+
                     if (matMatches.Count > 0)
                     {
-                        string firstDesc = matMatches[0].Groups[2].Value.Trim();
-                        data["cust_mat_no"] = firstDesc.Split(' ')[0];
+                        string firstWord = matMatches[0].Groups[2].Value.Trim().Split(' ')[0];
+                        data["cust_mat_no"] = firstWord.Equals("BALL", StringComparison.OrdinalIgnoreCase) ? "" : firstWord;
                     }
                 }
             }

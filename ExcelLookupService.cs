@@ -270,7 +270,55 @@ namespace RickyLabelPrintApp
         public string LookupReleaseDate(string prodOrder)
         {
             if (string.IsNullOrWhiteSpace(prodOrder)) return "";
-            return SapOrderReleaseDates.TryGetValue(prodOrder.Trim(), out string? date) ? date : "";
+            string key = prodOrder.Trim();
+            if (SapOrderReleaseDates.TryGetValue(key, out string? date))
+                return date;
+
+            string trimmedKey = key.TrimStart('0');
+            return !string.IsNullOrEmpty(trimmedKey) && SapOrderReleaseDates.TryGetValue(trimmedKey, out date)
+                ? date
+                : "";
+        }
+
+        public string LookupCompanyShort(string customerNameOrNo)
+        {
+            if (string.IsNullOrWhiteSpace(customerNameOrNo)) return "";
+            string custUpper = customerNameOrNo.ToUpperInvariant().Trim();
+
+            if (DfCompany != null && DfCompany.Columns.Count >= 2)
+            {
+                // 1. Exact match first
+                foreach (DataRow row in DfCompany.Rows)
+                {
+                    string fullPattern = (row[0]?.ToString() ?? "").ToUpperInvariant().Trim();
+                    string shortCode = (row[1]?.ToString() ?? "").Trim();
+                    if (!string.IsNullOrEmpty(fullPattern) && custUpper == fullPattern)
+                        return shortCode;
+                }
+
+                // 2. Pattern contained in customer name (avoiding tiny accidental matches)
+                foreach (DataRow row in DfCompany.Rows)
+                {
+                    string fullPattern = (row[0]?.ToString() ?? "").ToUpperInvariant().Trim();
+                    string shortCode = (row[1]?.ToString() ?? "").Trim();
+                    if (fullPattern.Length >= 3 && custUpper.Contains(fullPattern))
+                        return shortCode;
+                }
+
+                // 3. Fallback: customer name contained in pattern
+                foreach (DataRow row in DfCompany.Rows)
+                {
+                    string fullPattern = (row[0]?.ToString() ?? "").ToUpperInvariant().Trim();
+                    string shortCode = (row[1]?.ToString() ?? "").Trim();
+                    if (!string.IsNullOrEmpty(fullPattern) && fullPattern.Contains(custUpper))
+                        return shortCode;
+                }
+            }
+
+            if (custUpper.Contains("NUTEK")) return "MIT";
+            if (custUpper.Contains("SEMICONDUCTOR") || custUpper.Contains("SMT")) return "STI";
+
+            return custUpper.Length >= 4 ? custUpper.Substring(0, 4) : custUpper;
         }
 
         /// <summary>
@@ -367,28 +415,6 @@ namespace RickyLabelPrintApp
             int yearDigit = dt.Year % 10;
             int fdCalc = yearDigit * 100 + monthOffset;
             return fdCalc.ToString("D3");
-        }
-
-        public string LookupCompanyShort(string customerNameOrNo)
-        {
-            if (string.IsNullOrWhiteSpace(customerNameOrNo)) return "";
-            string custUpper = customerNameOrNo.ToUpperInvariant();
-
-            if (DfCompany != null && DfCompany.Columns.Count >= 2)
-            {
-                foreach (DataRow row in DfCompany.Rows)
-                {
-                    string fullPattern = (row[0]?.ToString() ?? "").ToUpperInvariant().Trim();
-                    string shortCode = (row[1]?.ToString() ?? "").Trim();
-                    if (!string.IsNullOrEmpty(fullPattern) && (custUpper.Contains(fullPattern) || fullPattern.Contains(custUpper)))
-                        return shortCode;
-                }
-            }
-
-            if (custUpper.Contains("NUTEK")) return "MIT";
-            if (custUpper.Contains("SEMICONDUCTOR") || custUpper.Contains("SMT")) return "STI";
-
-            return custUpper.Length >= 4 ? custUpper.Substring(0, 4) : custUpper;
         }
     }
 }
