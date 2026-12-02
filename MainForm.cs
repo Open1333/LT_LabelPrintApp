@@ -4230,7 +4230,7 @@ namespace RickyLabelPrintApp
             for (int i = 0; i < 4; i++) kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
 
             _lblStatUniqueAll = AddKpiCard(kpiGrid, 0, "Unique Orders (Selected)", "0", Color.FromArgb(15, 81, 50));
-            _lblStatHoursSaved = AddKpiCard(kpiGrid, 1, "Hours Saved (71s / Order)", "0.0 hrs", Color.FromArgb(25, 135, 84));
+            _lblStatHoursSaved = AddKpiCard(kpiGrid, 1, "Hours Saved (70s / Order)", "0.0 hrs", Color.FromArgb(25, 135, 84));
             _lblStatTotalPrints = AddKpiCard(kpiGrid, 2, "Total Print Events", "0", Color.FromArgb(10, 88, 202));
             _lblStatReprints = AddKpiCard(kpiGrid, 3, "Reprints (Excluded)", "0", Color.FromArgb(180, 100, 0));
 
