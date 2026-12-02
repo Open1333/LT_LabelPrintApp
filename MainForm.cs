@@ -65,7 +65,10 @@ namespace RickyLabelPrintApp
         private DateTime _lastUserActivity = DateTime.Now;
         private System.Windows.Forms.Timer _adminIdleTimer = null!;
         private TabControl _mainTabControl = null!;
-        private TabPage _tabLabel = null!, _tabBatchOms = null!, _tabOmsSaver = null!;
+        private TabPage _tabLabel = null!, _tabBatchOms = null!, _tabOmsSaver = null!, _tabAnalytics = null!;
+        private Label _lblStatUniqueAll = null!, _lblStatUniqueMonth = null!, _lblStatHoursSaved = null!, _lblStatTotalPrints = null!;
+        private Panel _pnlAnalyticsChart = null!;
+        private List<(DateTime Date, int UniqueCount)> _analyticsDailyData = new();
         private Label _lblUserRoleBadge = null!;
         private Button _btnAuthToggle = null!;
 
@@ -395,6 +398,12 @@ namespace RickyLabelPrintApp
             BuildLabelView(_tabLabel);
             BuildBatchOmsTab(_tabBatchOms);
             BuildOmsEmailSaverTab(_tabOmsSaver);
+            _tabAnalytics = new TabPage("📊 Analytics & Savings")
+            {
+                Padding = new Padding(12),
+                BackColor = SystemColors.Control
+            };
+            BuildAnalyticsTab(_tabAnalytics);
 
             // Start in Operator mode (only Print Labels tab shown)
             _mainTabControl.TabPages.Add(_tabLabel);
@@ -403,6 +412,8 @@ namespace RickyLabelPrintApp
             {
                 if (_mainTabControl.SelectedTab == _tabLabel)
                     RefreshSavedPdfTable();
+                if (_mainTabControl.SelectedTab == _tabAnalytics)
+                    RefreshAnalyticsTab();
             };
 
             rootLayout.Controls.Add(_mainTabControl, 0, 1);
@@ -554,11 +565,6 @@ namespace RickyLabelPrintApp
             _isAdmin = enableAdmin;
             _lastUserActivity = DateTime.Now;
 
-            if (_isAdmin)
-                _adminIdleTimer.Start();
-            else
-                _adminIdleTimer.Stop();
-
             ApplyUserRoleUi();
 
             if (!string.IsNullOrEmpty(statusMsg))
@@ -575,30 +581,31 @@ namespace RickyLabelPrintApp
                     _mainTabControl.TabPages.Add(_tabBatchOms);
                 if (!_mainTabControl.TabPages.Contains(_tabOmsSaver))
                     _mainTabControl.TabPages.Add(_tabOmsSaver);
+                if (!_mainTabControl.TabPages.Contains(_tabAnalytics))
+                    _mainTabControl.TabPages.Add(_tabAnalytics);
 
                 _lblUserRoleBadge.Text = "🛡️ User Status: Admin (Active)";
                 _lblUserRoleBadge.BackColor = Color.FromArgb(209, 231, 221);
                 _lblUserRoleBadge.ForeColor = Color.FromArgb(15, 81, 50);
-
                 _btnAuthToggle.Text = "🚪 Logout (Switch to Operator)";
                 _btnAuthToggle.BackColor = Color.FromArgb(220, 53, 69);
             }
             else
             {
-                // Switch back to Print Labels tab and hide the 2 Admin tabs
+                // Switch back to Print Labels tab and hide the Admin tabs
                 _mainTabControl.SelectedTab = _tabLabel;
                 if (_mainTabControl.TabPages.Contains(_tabBatchOms))
                     _mainTabControl.TabPages.Remove(_tabBatchOms);
                 if (_mainTabControl.TabPages.Contains(_tabOmsSaver))
                     _mainTabControl.TabPages.Remove(_tabOmsSaver);
+                if (_mainTabControl.TabPages.Contains(_tabAnalytics))
+                    _mainTabControl.TabPages.Remove(_tabAnalytics);
 
                 _lblUserRoleBadge.Text = "👤 User Status: Operator";
                 _lblUserRoleBadge.BackColor = Color.FromArgb(226, 232, 240);
                 _lblUserRoleBadge.ForeColor = Color.FromArgb(51, 65, 85);
-
                 _btnAuthToggle.Text = "🔐 Admin Login";
                 _btnAuthToggle.BackColor = Color.FromArgb(13, 110, 253);
-
                 txtSearchPdf?.Focus();
             }
 
@@ -607,7 +614,6 @@ namespace RickyLabelPrintApp
 
             _mainTabControl.ResumeLayout();
         }
-
         private void CheckAdminInactivity()
         {
             if (!_isAdmin) return;
@@ -3660,7 +3666,11 @@ namespace RickyLabelPrintApp
                 }
 
                 var (okCur, msgCur) = PrinterService.SendZpl(zebraPrinter, zplCur);
-                if (okCur) ShowStatus("✅ Zebra Labels sent to printer.");
+                if (okCur)
+                {
+                    PrintAnalyticsService.LogPrint(txtProdOrder.Text, _templateType, int.TryParse(txtPrintCopies.Text, out int c1) ? c1 : 1);
+                    ShowStatus("✅ Zebra Labels sent to printer.");
+                }
                 else ShowStatus($"❌ Print Error: {msgCur}", true);
                 return;
             }
@@ -3679,6 +3689,7 @@ namespace RickyLabelPrintApp
                 var (okSingle, msgSingle) = PrinterService.SendZpl(zebraPrinter, zplSingle);
                 if (okSingle)
                 {
+                    PrintAnalyticsService.LogPrint(txtProdOrder.Text, _templateType, int.TryParse(txtPrintCopies.Text, out int c2) ? c2 : 1);
                     checkedRows.ElementAt(0).Cells["PrintState"].Value = "Printed ✅";
                     checkedRows.ElementAt(0).Cells["SelectPrint"].Value = false;
                     ShowStatus($"✅ Printed ZPL label for Order {txtProdOrder.Text}.");
@@ -3744,6 +3755,7 @@ namespace RickyLabelPrintApp
                 var (ok, _) = PrinterService.SendZpl(zebraPrinter, zpl);
                 if (ok)
                 {
+                    PrintAnalyticsService.LogPrint(fields["prod_order"], tmpl, 1);
                     row.Cells["PrintState"].Value = "Printed ✅";
                     row.Cells["SelectPrint"].Value = false;
                     printed++;
@@ -4132,6 +4144,109 @@ namespace RickyLabelPrintApp
             win.CancelButton = btnClose;
             win.Controls.Add(mainLayout);
             win.ShowDialog(this);
+        }
+
+        private void BuildAnalyticsTab(Control parent)
+        {
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(4) };
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var topBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
+            var btnRefresh = new Button { Text = "🔄 Refresh Analytics", AutoSize = true, MinimumSize = new Size(160, 34), BackColor = Color.FromArgb(13, 110, 253), ForeColor = Color.White, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), FlatStyle = FlatStyle.Flat };
+            btnRefresh.FlatAppearance.BorderSize = 0;
+            btnRefresh.Click += (s, e) => RefreshAnalyticsTab();
+            var btnOpenDir = new Button { Text = "📂 Open Analytics Folder", AutoSize = true, MinimumSize = new Size(175, 34), Margin = new Padding(8, 3, 0, 0) };
+            btnOpenDir.Click += (s, e) => { try { Directory.CreateDirectory(PrintAnalyticsService.DefaultAnalyticsDir); Process.Start(new ProcessStartInfo(PrintAnalyticsService.DefaultAnalyticsDir) { UseShellExecute = true }); } catch { } };
+            var lblTrackingSince = new Label
+            {
+                Text = "📅 Tracking since: 02-Dec-2026",
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(51, 65, 85),
+                Margin = new Padding(14, 9, 0, 0)
+            };
+            topBar.Controls.AddRange(new Control[] { btnRefresh, btnOpenDir, lblTrackingSince });
+
+            var kpiGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 0, 0, 12) };
+            for (int i = 0; i < 4; i++) kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+
+            _lblStatUniqueAll = AddKpiCard(kpiGrid, 0, "Unique Orders (All-Time)", "0", Color.FromArgb(15, 81, 50));
+            _lblStatUniqueMonth = AddKpiCard(kpiGrid, 1, "Unique Orders (This Month)", "0", Color.FromArgb(10, 88, 202));
+            _lblStatHoursSaved = AddKpiCard(kpiGrid, 2, "Hours Saved (71s / Order)", "0.0 hrs", Color.FromArgb(25, 135, 84));
+            _lblStatTotalPrints = AddKpiCard(kpiGrid, 3, "Total Print Events", "0", Color.FromArgb(71, 85, 105));
+
+            var grpChart = new GroupBox { Text = " 📈 Unique Orders Printed (Last 14 Active Days) ", Dock = DockStyle.Fill, Padding = new Padding(12) };
+            _pnlAnalyticsChart = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+            _pnlAnalyticsChart.Paint += DrawAnalyticsChart;
+            _pnlAnalyticsChart.Resize += (s, e) => _pnlAnalyticsChart.Invalidate();
+            grpChart.Controls.Add(_pnlAnalyticsChart);
+
+            layout.Controls.Add(topBar, 0, 0);
+            layout.Controls.Add(kpiGrid, 0, 1);
+            layout.Controls.Add(grpChart, 0, 2);
+            parent.Controls.Add(layout);
+        }
+
+        private Label AddKpiCard(TableLayoutPanel grid, int col, string title, string value, Color accent)
+        {
+            var card = new Panel { Dock = DockStyle.Fill, Height = 82, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(10), Margin = new Padding(4) };
+            var lblVal = new Label { Text = value, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16f, FontStyle.Bold), ForeColor = accent, TextAlign = ContentAlignment.MiddleLeft };
+            var lblTitle = new Label { Text = title, Dock = DockStyle.Top, Height = 22, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = Color.DimGray };
+            card.Controls.Add(lblVal);
+            card.Controls.Add(lblTitle);
+            grid.Controls.Add(card, col, 0);
+            return lblVal;
+        }
+
+        private void RefreshAnalyticsTab()
+        {
+            var summary = PrintAnalyticsService.ComputeSummary(PrintAnalyticsService.LoadAll());
+            _lblStatUniqueAll.Text = summary.UniqueOrdersAllTime.ToString("N0");
+            _lblStatUniqueMonth.Text = summary.UniqueOrdersThisMonth.ToString("N0");
+            _lblStatHoursSaved.Text = $"{summary.HoursSavedAllTime:F1} hrs";
+            _lblStatTotalPrints.Text = summary.TotalPrintEvents.ToString("N0");
+            _analyticsDailyData = summary.DailyCounts;
+            _pnlAnalyticsChart?.Invalidate();
+        }
+        private void DrawAnalyticsChart(object? sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int w = _pnlAnalyticsChart.Width, h = _pnlAnalyticsChart.Height;
+
+            if (_analyticsDailyData.Count == 0)
+            {
+                using var f = new Font("Segoe UI", 10f, FontStyle.Italic);
+                g.DrawString("No print logs yet. Print a label to start tracking.", f, Brushes.Gray, 20, 20);
+                return;
+            }
+
+            int padLeft = 40, padRight = 20, padTop = 30, padBottom = 40;
+            int plotW = Math.Max(w - padLeft - padRight, 50);
+            int plotH = Math.Max(h - padTop - padBottom, 50);
+            int maxVal = Math.Max(_analyticsDailyData.Max(x => x.UniqueCount), 1);
+
+            int n = _analyticsDailyData.Count;
+            int slotW = plotW / n;
+            int barW = Math.Clamp(slotW - 14, 16, 48);
+
+            using var barBrush = new SolidBrush(Color.FromArgb(25, 135, 84));
+            using var labelFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            using var dateFont = new Font("Segoe UI", 8f);
+
+            for (int i = 0; i < n; i++)
+            {
+                var (date, count) = _analyticsDailyData[i];
+                int barH = (int)((double)count / maxVal * plotH);
+                int x = padLeft + i * slotW + (slotW - barW) / 2;
+                int y = padTop + (plotH - barH);
+
+                g.FillRectangle(barBrush, x, y, barW, barH);
+                g.DrawString(count.ToString(), labelFont, Brushes.Black, x + (barW / 2) - 8, y - 18);
+                g.DrawString(date.ToString("dd/MM"), dateFont, Brushes.DimGray, x, padTop + plotH + 8);
+            }
         }
 
     }
