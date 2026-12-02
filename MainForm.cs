@@ -967,7 +967,24 @@ namespace RickyLabelPrintApp
                 Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 Margin = new Padding(0, 2, 6, 2)
             };
-            txtSearchPdf.TextChanged += (s, e) => ApplyPdfSearchFilter();
+            txtSearchPdf.KeyPress += (s, e) =>
+            {
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
+                    e.Handled = true;
+            };
+            txtSearchPdf.TextChanged += (s, e) =>
+            {
+                string digitsOnly = new string(txtSearchPdf.Text.Where(char.IsDigit).ToArray());
+                if (txtSearchPdf.Text != digitsOnly)
+                {
+                    int pos = Math.Max(0, txtSearchPdf.SelectionStart - (txtSearchPdf.Text.Length - digitsOnly.Length));
+                    txtSearchPdf.Text = digitsOnly;
+                    txtSearchPdf.SelectionStart = Math.Min(pos, digitsOnly.Length);
+                    return;
+                }
+                ApplyPdfSearchFilter();
+            };
+
             txtSearchPdf.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Enter)
