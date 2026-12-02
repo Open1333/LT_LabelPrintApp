@@ -66,9 +66,23 @@ namespace RickyLabelPrintApp
         private System.Windows.Forms.Timer _adminIdleTimer = null!;
         private TabControl _mainTabControl = null!;
         private TabPage _tabLabel = null!, _tabBatchOms = null!, _tabOmsSaver = null!, _tabAnalytics = null!;
-        private Label _lblStatUniqueAll = null!, _lblStatUniqueMonth = null!, _lblStatHoursSaved = null!, _lblStatTotalPrints = null!;
+        private Label _lblStatUniqueAll = null!, _lblStatHoursSaved = null!, _lblStatTotalPrints = null!, _lblStatReprints = null!;
+        private ComboBox _cmbAnalyticsRange = null!, _cmbAnalyticsGroup = null!, _cmbAnalyticsTemplate = null!;
+        private DateTimePicker _dtAnalyticsFrom = null!, _dtAnalyticsTo = null!;
+        private TextBox _txtAnalyticsSearch = null!;
+        private Label _lblActiveBarFilter = null!;
+        private Button _btnClearBarFilter = null!;
         private Panel _pnlAnalyticsChart = null!;
-        private List<(DateTime Date, int UniqueCount)> _analyticsDailyData = new();
+        private DataGridView _dgvAnalyticsHistory = null!;
+        private readonly ToolTip _analyticsTip = new();
+
+        private List<PrintLogEntry> _allAnalyticsEntries = new();
+        private List<AnalyticsChartBucket> _analyticsBuckets = new();
+        private List<AnalyticsHistoryRow> _currentAnalyticsRows = new();
+        private List<Rectangle> _analyticsBarRects = new();
+        private int _hoveredBarIndex = -1;
+        private AnalyticsChartBucket? _selectedBarBucket = null;
+        private bool _isUpdatingAnalyticsFilters = false;
         private Label _lblUserRoleBadge = null!;
         private Button _btnAuthToggle = null!;
 
@@ -4153,47 +4167,119 @@ namespace RickyLabelPrintApp
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            var topBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
-            var btnRefresh = new Button { Text = "🔄 Refresh Analytics", AutoSize = true, MinimumSize = new Size(160, 34), BackColor = Color.FromArgb(13, 110, 253), ForeColor = Color.White, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), FlatStyle = FlatStyle.Flat };
+            // Row 0: Interactive Filter & Action Toolbar
+            var topBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 8) };
+
+            _cmbAnalyticsRange = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 125, Margin = new Padding(0, 5, 6, 0) };
+            _cmbAnalyticsRange.Items.AddRange(new object[] { "Last 14 Days", "Last 30 Days", "This Month", "Last Month", "All Time", "Custom" });
+            _cmbAnalyticsRange.SelectedIndex = 0;
+            _cmbAnalyticsRange.SelectedIndexChanged += (s, e) => ApplyAnalyticsRangePreset();
+
+            _dtAnalyticsFrom = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd-MM-yyyy", Width = 112, Margin = new Padding(0, 5, 4, 0), Value = DateTime.Today.AddDays(-13) };
+            _dtAnalyticsTo = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd-MM-yyyy", Width = 112, Margin = new Padding(0, 5, 8, 0), Value = DateTime.Today };
+            _dtAnalyticsFrom.ValueChanged += (s, e) => OnCustomDateChanged();
+            _dtAnalyticsTo.ValueChanged += (s, e) => OnCustomDateChanged();
+
+            _cmbAnalyticsGroup = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90, Margin = new Padding(0, 5, 6, 0) };
+            _cmbAnalyticsGroup.Items.AddRange(new object[] { "Daily", "Monthly" });
+            _cmbAnalyticsGroup.SelectedIndex = 0;
+            _cmbAnalyticsGroup.SelectedIndexChanged += (s, e) => ApplyAnalyticsFilters();
+
+            _cmbAnalyticsTemplate = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145, Margin = new Padding(0, 5, 8, 0) };
+            _cmbAnalyticsTemplate.Items.Add("All Templates");
+            _cmbAnalyticsTemplate.SelectedIndex = 0;
+            _cmbAnalyticsTemplate.SelectedIndexChanged += (s, e) => ApplyAnalyticsFilters();
+
+            var btnRefresh = new Button { Text = "🔄 Refresh", AutoSize = true, MinimumSize = new Size(95, 30), BackColor = Color.FromArgb(13, 110, 253), ForeColor = Color.White, Font = new Font("Segoe UI", 9f, FontStyle.Bold), FlatStyle = FlatStyle.Flat, Margin = new Padding(0, 2, 6, 0) };
             btnRefresh.FlatAppearance.BorderSize = 0;
             btnRefresh.Click += (s, e) => RefreshAnalyticsTab();
-            var btnOpenDir = new Button { Text = "📂 Open Analytics Folder", AutoSize = true, MinimumSize = new Size(175, 34), Margin = new Padding(8, 3, 0, 0) };
-            btnOpenDir.Click += (s, e) => { try { Directory.CreateDirectory(PrintAnalyticsService.DefaultAnalyticsDir); Process.Start(new ProcessStartInfo(PrintAnalyticsService.DefaultAnalyticsDir) { UseShellExecute = true }); } catch { } };
-            var lblTrackingSince = new Label
-            {
-                Text = "📅 Tracking since: 02-Dec-2026",
-                AutoSize = true,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(51, 65, 85),
-                Margin = new Padding(14, 9, 0, 0)
-            };
-            topBar.Controls.AddRange(new Control[] { btnRefresh, btnOpenDir, lblTrackingSince });
 
-            var kpiGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 0, 0, 12) };
+            var btnExportCsv = new Button { Text = "📥 Export CSV", AutoSize = true, MinimumSize = new Size(110, 30), Margin = new Padding(0, 2, 6, 0) };
+            btnExportCsv.Click += (s, e) => ExportAnalyticsCsv();
+
+            var btnOpenDir = new Button { Text = "📂 Folder", AutoSize = true, MinimumSize = new Size(85, 30), Margin = new Padding(0, 2, 10, 0) };
+            btnOpenDir.Click += (s, e) => { try { Directory.CreateDirectory(PrintAnalyticsService.DefaultAnalyticsDir); Process.Start(new ProcessStartInfo(PrintAnalyticsService.DefaultAnalyticsDir) { UseShellExecute = true }); } catch { } };
+
+            var lblTrackingSince = new Label { Text = "📅 Since: 02-Dec-2026", AutoSize = true, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = Color.DimGray, Margin = new Padding(4, 9, 0, 0) };
+
+            topBar.Controls.AddRange(new Control[]
+            {
+                _cmbAnalyticsRange, _dtAnalyticsFrom, new Label { Text = "to", AutoSize = true, Margin = new Padding(0, 8, 4, 0) }, _dtAnalyticsTo,
+                _cmbAnalyticsGroup, _cmbAnalyticsTemplate, btnRefresh, btnExportCsv, btnOpenDir, lblTrackingSince
+            });
+
+            // Row 1: KPI Cards
+            var kpiGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 0, 0, 8) };
             for (int i = 0; i < 4; i++) kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
 
-            _lblStatUniqueAll = AddKpiCard(kpiGrid, 0, "Unique Orders (All-Time)", "0", Color.FromArgb(15, 81, 50));
-            _lblStatUniqueMonth = AddKpiCard(kpiGrid, 1, "Unique Orders (This Month)", "0", Color.FromArgb(10, 88, 202));
-            _lblStatHoursSaved = AddKpiCard(kpiGrid, 2, "Hours Saved (71s / Order)", "0.0 hrs", Color.FromArgb(25, 135, 84));
-            _lblStatTotalPrints = AddKpiCard(kpiGrid, 3, "Total Print Events", "0", Color.FromArgb(71, 85, 105));
+            _lblStatUniqueAll = AddKpiCard(kpiGrid, 0, "Unique Orders (Selected)", "0", Color.FromArgb(15, 81, 50));
+            _lblStatHoursSaved = AddKpiCard(kpiGrid, 1, "Hours Saved (71s / Order)", "0.0 hrs", Color.FromArgb(25, 135, 84));
+            _lblStatTotalPrints = AddKpiCard(kpiGrid, 2, "Total Print Events", "0", Color.FromArgb(10, 88, 202));
+            _lblStatReprints = AddKpiCard(kpiGrid, 3, "Reprints (Excluded)", "0", Color.FromArgb(180, 100, 0));
 
-            var grpChart = new GroupBox { Text = " 📈 Unique Orders Printed (Last 14 Active Days) ", Dock = DockStyle.Fill, Padding = new Padding(12) };
-            _pnlAnalyticsChart = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+            // Row 2: Split Chart (Top) + Searchable History Table (Bottom)
+            var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 260 };
+
+            var grpChart = new GroupBox { Text = " 📈 Unique Orders Printed (Hover for details • Click any bar to filter history) ", Dock = DockStyle.Fill, Padding = new Padding(8) };
+            _pnlAnalyticsChart = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Cursor = Cursors.Hand };
+            typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(_pnlAnalyticsChart, true, null);
             _pnlAnalyticsChart.Paint += DrawAnalyticsChart;
             _pnlAnalyticsChart.Resize += (s, e) => _pnlAnalyticsChart.Invalidate();
+            _pnlAnalyticsChart.MouseMove += OnAnalyticsChartMouseMove;
+            _pnlAnalyticsChart.MouseLeave += (s, e) => { _hoveredBarIndex = -1; _analyticsTip.Hide(_pnlAnalyticsChart); _pnlAnalyticsChart.Invalidate(); };
+            _pnlAnalyticsChart.MouseClick += OnAnalyticsChartMouseClick;
             grpChart.Controls.Add(_pnlAnalyticsChart);
+            split.Panel1.Controls.Add(grpChart);
+
+            var grpHistory = new GroupBox { Text = " 🗂️ Print History ", Dock = DockStyle.Fill, Padding = new Padding(8) };
+            var histLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            histLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            histLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var histBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
+            histBar.Controls.Add(new Label { Text = "🔍 Search Order / PC:", AutoSize = true, Font = new Font("Segoe UI", 9f, FontStyle.Bold), Margin = new Padding(0, 6, 6, 0) });
+            _txtAnalyticsSearch = new TextBox { Width = 200, PlaceholderText = "Type Order No or PC...", Margin = new Padding(0, 3, 12, 0) };
+            _txtAnalyticsSearch.TextChanged += (s, e) => BindAnalyticsHistoryGrid();
+            _lblActiveBarFilter = new Label { Text = "", AutoSize = true, ForeColor = Color.FromArgb(10, 88, 202), Font = new Font("Segoe UI", 9f, FontStyle.Bold), Margin = new Padding(0, 6, 6, 0) };
+            _btnClearBarFilter = new Button { Text = "✕ Clear Bar Filter", AutoSize = true, Visible = false, Margin = new Padding(0, 2, 0, 0) };
+            _btnClearBarFilter.Click += (s, e) => { _selectedBarBucket = null; _pnlAnalyticsChart.Invalidate(); BindAnalyticsHistoryGrid(); };
+            histBar.Controls.AddRange(new Control[] { _txtAnalyticsSearch, _lblActiveBarFilter, _btnClearBarFilter });
+
+            _dgvAnalyticsHistory = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            _dgvAnalyticsHistory.Columns.Add("Timestamp", "Date & Time");
+            _dgvAnalyticsHistory.Columns.Add("ProdOrder", "Prod Order");
+            _dgvAnalyticsHistory.Columns.Add("Template", "Template");
+            _dgvAnalyticsHistory.Columns.Add("Copies", "Copies");
+            _dgvAnalyticsHistory.Columns.Add("Machine", "PC Name");
+            _dgvAnalyticsHistory.Columns.Add("Type", "Type");
+
+            histLayout.Controls.Add(histBar, 0, 0);
+            histLayout.Controls.Add(_dgvAnalyticsHistory, 0, 1);
+            grpHistory.Controls.Add(histLayout);
+            split.Panel2.Controls.Add(grpHistory);
 
             layout.Controls.Add(topBar, 0, 0);
             layout.Controls.Add(kpiGrid, 0, 1);
-            layout.Controls.Add(grpChart, 0, 2);
+            layout.Controls.Add(split, 0, 2);
             parent.Controls.Add(layout);
         }
 
         private Label AddKpiCard(TableLayoutPanel grid, int col, string title, string value, Color accent)
         {
-            var card = new Panel { Dock = DockStyle.Fill, Height = 82, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(10), Margin = new Padding(4) };
-            var lblVal = new Label { Text = value, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16f, FontStyle.Bold), ForeColor = accent, TextAlign = ContentAlignment.MiddleLeft };
-            var lblTitle = new Label { Text = title, Dock = DockStyle.Top, Height = 22, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = Color.DimGray };
+            var card = new Panel { Dock = DockStyle.Fill, Height = 74, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(10, 6, 10, 6), Margin = new Padding(4) };
+            var lblVal = new Label { Text = value, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 15f, FontStyle.Bold), ForeColor = accent, TextAlign = ContentAlignment.MiddleLeft };
+            var lblTitle = new Label { Text = title, Dock = DockStyle.Top, Height = 20, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = Color.DimGray };
             card.Controls.Add(lblVal);
             card.Controls.Add(lblTitle);
             grid.Controls.Add(card, col, 0);
@@ -4202,52 +4288,223 @@ namespace RickyLabelPrintApp
 
         private void RefreshAnalyticsTab()
         {
-            var summary = PrintAnalyticsService.ComputeSummary(PrintAnalyticsService.LoadAll());
-            _lblStatUniqueAll.Text = summary.UniqueOrdersAllTime.ToString("N0");
-            _lblStatUniqueMonth.Text = summary.UniqueOrdersThisMonth.ToString("N0");
-            _lblStatHoursSaved.Text = $"{summary.HoursSavedAllTime:F1} hrs";
-            _lblStatTotalPrints.Text = summary.TotalPrintEvents.ToString("N0");
-            _analyticsDailyData = summary.DailyCounts;
-            _pnlAnalyticsChart?.Invalidate();
+            _allAnalyticsEntries = PrintAnalyticsService.LoadAll();
+            _selectedBarBucket = null;
+
+            string prevTmpl = _cmbAnalyticsTemplate.Text;
+            _isUpdatingAnalyticsFilters = true;
+            _cmbAnalyticsTemplate.Items.Clear();
+            _cmbAnalyticsTemplate.Items.Add("All Templates");
+            foreach (string t in _allAnalyticsEntries.Select(x => x.Template).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x))
+                _cmbAnalyticsTemplate.Items.Add(t);
+            int idx = _cmbAnalyticsTemplate.Items.IndexOf(prevTmpl);
+            _cmbAnalyticsTemplate.SelectedIndex = idx >= 0 ? idx : 0;
+            _isUpdatingAnalyticsFilters = false;
+
+            ApplyAnalyticsRangePreset();
         }
+
+        private void ApplyAnalyticsRangePreset()
+        {
+            if (_isUpdatingAnalyticsFilters) return;
+            _isUpdatingAnalyticsFilters = true;
+            DateTime today = DateTime.Today;
+            switch (_cmbAnalyticsRange.Text)
+            {
+                case "Last 14 Days":
+                    _dtAnalyticsFrom.Value = today.AddDays(-13);
+                    _dtAnalyticsTo.Value = today;
+                    _cmbAnalyticsGroup.SelectedItem = "Daily";
+                    break;
+                case "Last 30 Days":
+                    _dtAnalyticsFrom.Value = today.AddDays(-29);
+                    _dtAnalyticsTo.Value = today;
+                    _cmbAnalyticsGroup.SelectedItem = "Daily";
+                    break;
+                case "This Month":
+                    _dtAnalyticsFrom.Value = new DateTime(today.Year, today.Month, 1);
+                    _dtAnalyticsTo.Value = today;
+                    _cmbAnalyticsGroup.SelectedItem = "Daily";
+                    break;
+                case "Last Month":
+                    var firstLast = new DateTime(today.Year, today.Month, 1).AddMonths(-1);
+                    _dtAnalyticsFrom.Value = firstLast;
+                    _dtAnalyticsTo.Value = firstLast.AddMonths(1).AddDays(-1);
+                    _cmbAnalyticsGroup.SelectedItem = "Daily";
+                    break;
+                case "All Time":
+                    _dtAnalyticsFrom.Value = _allAnalyticsEntries.Any() ? _allAnalyticsEntries.Min(x => x.Timestamp).Date : today;
+                    _dtAnalyticsTo.Value = today;
+                    _cmbAnalyticsGroup.SelectedItem = "Monthly";
+                    break;
+            }
+            _isUpdatingAnalyticsFilters = false;
+            ApplyAnalyticsFilters();
+        }
+
+        private void OnCustomDateChanged()
+        {
+            if (_isUpdatingAnalyticsFilters) return;
+            _isUpdatingAnalyticsFilters = true;
+            _cmbAnalyticsRange.SelectedItem = "Custom";
+            _isUpdatingAnalyticsFilters = false;
+            ApplyAnalyticsFilters();
+        }
+
+        private void ApplyAnalyticsFilters()
+        {
+            if (_isUpdatingAnalyticsFilters) return;
+            _selectedBarBucket = null;
+
+            DateTime? from = _cmbAnalyticsRange.Text == "All Time" ? null : _dtAnalyticsFrom.Value.Date;
+            DateTime? to = _cmbAnalyticsRange.Text == "All Time" ? null : _dtAnalyticsTo.Value.Date;
+            bool byMonth = _cmbAnalyticsGroup.Text == "Monthly";
+
+            var dash = PrintAnalyticsService.BuildDashboard(_allAnalyticsEntries, from, to, _cmbAnalyticsTemplate.Text, byMonth);
+
+            _lblStatUniqueAll.Text = dash.UniqueOrders.ToString("N0");
+            _lblStatHoursSaved.Text = $"{dash.HoursSaved:F1} hrs";
+            _lblStatTotalPrints.Text = dash.TotalPrintEvents.ToString("N0");
+            _lblStatReprints.Text = dash.ReprintCount.ToString("N0");
+
+            _analyticsBuckets = dash.Buckets;
+            _currentAnalyticsRows = dash.HistoryRows;
+            _pnlAnalyticsChart.Invalidate();
+            BindAnalyticsHistoryGrid();
+        }
+
+        private void BindAnalyticsHistoryGrid()
+        {
+            string q = (_txtAnalyticsSearch?.Text ?? "").Trim();
+            IEnumerable<AnalyticsHistoryRow> rows = _currentAnalyticsRows;
+
+            if (_selectedBarBucket != null)
+            {
+                rows = rows.Where(r => r.Entry.Timestamp.Date >= _selectedBarBucket.PeriodStart.Date &&
+                                       r.Entry.Timestamp.Date <= _selectedBarBucket.PeriodEnd.Date);
+                _lblActiveBarFilter.Text = $"Filtered: {_selectedBarBucket.Label}";
+                _btnClearBarFilter.Visible = true;
+            }
+            else
+            {
+                _lblActiveBarFilter.Text = "";
+                _btnClearBarFilter.Visible = false;
+            }
+
+            if (!string.IsNullOrEmpty(q))
+                rows = rows.Where(r => r.Entry.ProdOrder.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                                       r.Entry.Machine.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                                       r.Entry.Template.Contains(q, StringComparison.OrdinalIgnoreCase));
+
+            _dgvAnalyticsHistory.SuspendLayout();
+            _dgvAnalyticsHistory.Rows.Clear();
+            foreach (var r in rows.Take(1000))
+            {
+                _dgvAnalyticsHistory.Rows.Add(
+                    r.Entry.Timestamp.ToString("dd-MMM-yyyy HH:mm"),
+                    r.Entry.ProdOrder,
+                    r.Entry.Template,
+                    r.Entry.Copies,
+                    r.Entry.Machine,
+                    r.IsUniqueFirstPrint ? "✅ Unique" : "🔁 Reprint");
+            }
+            _dgvAnalyticsHistory.ResumeLayout();
+        }
+
+        private void ExportAnalyticsCsv()
+        {
+            using var sfd = new SaveFileDialog { Filter = "CSV Files (*.csv)|*.csv", FileName = $"LabelPrintAnalytics_{DateTime.Now:yyyyMMdd}.csv" };
+            if (sfd.ShowDialog() != DialogResult.OK) return;
+            PrintAnalyticsService.ExportCsv(sfd.FileName, _currentAnalyticsRows);
+            MessageBox.Show($"Exported {_currentAnalyticsRows.Count} rows to:\n{sfd.FileName}", "Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void OnAnalyticsChartMouseMove(object? sender, MouseEventArgs e)
+        {
+            int hit = -1;
+            for (int i = 0; i < _analyticsBarRects.Count; i++)
+            {
+                if (_analyticsBarRects[i].Contains(e.Location)) { hit = i; break; }
+            }
+            if (hit != _hoveredBarIndex)
+            {
+                _hoveredBarIndex = hit;
+                _pnlAnalyticsChart.Invalidate();
+                if (hit >= 0 && hit < _analyticsBuckets.Count)
+                {
+                    var b = _analyticsBuckets[hit];
+                    _analyticsTip.Show($"{b.Label}: {b.UniqueCount} unique order(s) • {b.HoursSaved:F2} hrs saved (click to filter)", _pnlAnalyticsChart, e.X + 12, e.Y - 24);
+                }
+                else
+                {
+                    _analyticsTip.Hide(_pnlAnalyticsChart);
+                }
+            }
+        }
+
+        private void OnAnalyticsChartMouseClick(object? sender, MouseEventArgs e)
+        {
+            for (int i = 0; i < _analyticsBarRects.Count; i++)
+            {
+                if (_analyticsBarRects[i].Contains(e.Location) && i < _analyticsBuckets.Count)
+                {
+                    var clicked = _analyticsBuckets[i];
+                    _selectedBarBucket = (_selectedBarBucket == clicked) ? null : clicked;
+                    _pnlAnalyticsChart.Invalidate();
+                    BindAnalyticsHistoryGrid();
+                    return;
+                }
+            }
+        }
+
         private void DrawAnalyticsChart(object? sender, PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            int w = _pnlAnalyticsChart.Width, h = _pnlAnalyticsChart.Height;
+            _analyticsBarRects.Clear();
 
-            if (_analyticsDailyData.Count == 0)
+            int w = _pnlAnalyticsChart.Width, h = _pnlAnalyticsChart.Height;
+            if (_analyticsBuckets.Count == 0)
             {
                 using var f = new Font("Segoe UI", 10f, FontStyle.Italic);
-                g.DrawString("No print logs yet. Print a label to start tracking.", f, Brushes.Gray, 20, 20);
+                g.DrawString("No print logs in this date range.", f, Brushes.Gray, 20, 20);
                 return;
             }
 
-            int padLeft = 40, padRight = 20, padTop = 30, padBottom = 40;
+            int padLeft = 36, padRight = 16, padTop = 26, padBottom = 34;
             int plotW = Math.Max(w - padLeft - padRight, 50);
-            int plotH = Math.Max(h - padTop - padBottom, 50);
-            int maxVal = Math.Max(_analyticsDailyData.Max(x => x.UniqueCount), 1);
+            int plotH = Math.Max(h - padTop - padBottom, 40);
+            int maxVal = Math.Max(_analyticsBuckets.Max(x => x.UniqueCount), 1);
 
-            int n = _analyticsDailyData.Count;
-            int slotW = plotW / n;
-            int barW = Math.Clamp(slotW - 14, 16, 48);
+            int n = _analyticsBuckets.Count;
+            int slotW = Math.Max(plotW / n, 12);
+            int barW = Math.Clamp(slotW - 10, 10, 48);
 
-            using var barBrush = new SolidBrush(Color.FromArgb(25, 135, 84));
-            using var labelFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            using var dateFont = new Font("Segoe UI", 8f);
+            using var normalBrush = new SolidBrush(Color.FromArgb(25, 135, 84));
+            using var hoverBrush = new SolidBrush(Color.FromArgb(13, 110, 253));
+            using var selectedBrush = new SolidBrush(Color.FromArgb(217, 119, 6));
+            using var valFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            using var axisFont = new Font("Segoe UI", 7.8f);
+
+            int labelStep = n > 16 ? (int)Math.Ceiling(n / 14.0) : 1;
 
             for (int i = 0; i < n; i++)
             {
-                var (date, count) = _analyticsDailyData[i];
-                int barH = (int)((double)count / maxVal * plotH);
+                var b = _analyticsBuckets[i];
+                int barH = Math.Max((int)((double)b.UniqueCount / maxVal * plotH), 4);
                 int x = padLeft + i * slotW + (slotW - barW) / 2;
                 int y = padTop + (plotH - barH);
 
-                g.FillRectangle(barBrush, x, y, barW, barH);
-                g.DrawString(count.ToString(), labelFont, Brushes.Black, x + (barW / 2) - 8, y - 18);
-                g.DrawString(date.ToString("dd/MM"), dateFont, Brushes.DimGray, x, padTop + plotH + 8);
+                var rect = new Rectangle(x, y, barW, barH);
+                _analyticsBarRects.Add(rect);
+
+                Brush brush = (_selectedBarBucket == b) ? selectedBrush : (i == _hoveredBarIndex ? hoverBrush : normalBrush);
+                g.FillRectangle(brush, rect);
+
+                g.DrawString(b.UniqueCount.ToString(), valFont, Brushes.Black, x + (barW / 2) - 8, y - 16);
+                if (i % labelStep == 0 || i == n - 1)
+                    g.DrawString(b.Label, axisFont, Brushes.DimGray, x - 2, padTop + plotH + 6);
             }
         }
-
     }
 }

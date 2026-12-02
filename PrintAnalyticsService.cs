@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 
 namespace RickyLabelPrintApp
@@ -13,13 +15,24 @@ namespace RickyLabelPrintApp
         int Copies,
         string Machine);
 
-    public record AnalyticsSummary(
-        int UniqueOrdersAllTime,
-        int UniqueOrdersThisMonth,
+    public record AnalyticsChartBucket(
+        string Label,
+        DateTime PeriodStart,
+        DateTime PeriodEnd,
+        int UniqueCount,
+        double HoursSaved);
+
+    public record AnalyticsHistoryRow(
+        PrintLogEntry Entry,
+        bool IsUniqueFirstPrint);
+
+    public record AnalyticsDashboardData(
+        int UniqueOrders,
         int TotalPrintEvents,
-        double HoursSavedAllTime,
-        double HoursSavedThisMonth,
-        List<(DateTime Date, int UniqueCount)> DailyCounts);
+        int ReprintCount,
+        double HoursSaved,
+        List<AnalyticsChartBucket> Buckets,
+        List<AnalyticsHistoryRow> HistoryRows);
 
     public static class PrintAnalyticsService
     {
@@ -81,32 +94,103 @@ namespace RickyLabelPrintApp
             return results;
         }
 
-        public static AnalyticsSummary ComputeSummary(List<PrintLogEntry> entries)
+        public static AnalyticsDashboardData BuildDashboard(
+            List<PrintLogEntry> allEntries,
+            DateTime? fromDate,
+            DateTime? toDate,
+            string? templateFilter,
+            bool groupByMonth)
         {
-            var firstPrintPerOrder = entries
+            // Determine the all-time first print for each ProdOrder so reprints never double-count
+            var firstPrintPerOrder = allEntries
                 .GroupBy(e => e.ProdOrder.Trim(), StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.OrderBy(x => x.Timestamp).First())
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.OrderBy(x => x.Timestamp).First(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            var filtered = allEntries.Where(e =>
+            {
+                if (fromDate.HasValue && e.Timestamp.Date < fromDate.Value.Date) return false;
+                if (toDate.HasValue && e.Timestamp.Date > toDate.Value.Date) return false;
+                if (!string.IsNullOrWhiteSpace(templateFilter) &&
+                    !templateFilter.Equals("All Templates", StringComparison.OrdinalIgnoreCase) &&
+                    !e.Template.Equals(templateFilter, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                return true;
+            }).ToList();
+
+            var historyRows = filtered
+                .OrderByDescending(e => e.Timestamp)
+                .Select(e =>
+                {
+                    bool isFirst = firstPrintPerOrder.TryGetValue(e.ProdOrder.Trim(), out var first) &&
+                                   ReferenceEquals(e, first);
+                    return new AnalyticsHistoryRow(e, isFirst);
+                })
                 .ToList();
 
-            var now = DateTime.Now;
-            int uniqueAll = firstPrintPerOrder.Count;
-            int uniqueMonth = firstPrintPerOrder.Count(x => x.Timestamp.Year == now.Year && x.Timestamp.Month == now.Month);
+            var uniqueInRange = historyRows.Where(r => r.IsUniqueFirstPrint).ToList();
+            int uniqueCount = uniqueInRange.Count;
+            int totalEvents = historyRows.Count;
+            int reprints = Math.Max(0, totalEvents - uniqueCount);
 
-            var daily = firstPrintPerOrder
-                .GroupBy(x => x.Timestamp.Date)
-                .OrderByDescending(g => g.Key)
-                .Take(14)
-                .OrderBy(g => g.Key)
-                .Select(g => (g.Key, g.Count()))
-                .ToList();
+            List<AnalyticsChartBucket> buckets;
+            if (groupByMonth)
+            {
+                buckets = uniqueInRange
+                    .GroupBy(r => new DateTime(r.Entry.Timestamp.Year, r.Entry.Timestamp.Month, 1))
+                    .OrderBy(g => g.Key)
+                    .Select(g =>
+                    {
+                        int c = g.Count();
+                        return new AnalyticsChartBucket(
+                            g.Key.ToString("MMM yy", CultureInfo.InvariantCulture),
+                            g.Key,
+                            g.Key.AddMonths(1).AddDays(-1),
+                            c,
+                            (c * SecondsSavedPerOrder) / 3600.0);
+                    })
+                    .ToList();
+            }
+            else
+            {
+                buckets = uniqueInRange
+                    .GroupBy(r => r.Entry.Timestamp.Date)
+                    .OrderBy(g => g.Key)
+                    .Select(g =>
+                    {
+                        int c = g.Count();
+                        return new AnalyticsChartBucket(
+                            g.Key.ToString("dd/MM", CultureInfo.InvariantCulture),
+                            g.Key,
+                            g.Key,
+                            c,
+                            (c * SecondsSavedPerOrder) / 3600.0);
+                    })
+                    .ToList();
+            }
 
-            return new AnalyticsSummary(
-                UniqueOrdersAllTime: uniqueAll,
-                UniqueOrdersThisMonth: uniqueMonth,
-                TotalPrintEvents: entries.Count,
-                HoursSavedAllTime: (uniqueAll * SecondsSavedPerOrder) / 3600.0,
-                HoursSavedThisMonth: (uniqueMonth * SecondsSavedPerOrder) / 3600.0,
-                DailyCounts: daily);
+            return new AnalyticsDashboardData(
+                UniqueOrders: uniqueCount,
+                TotalPrintEvents: totalEvents,
+                ReprintCount: reprints,
+                HoursSaved: (uniqueCount * SecondsSavedPerOrder) / 3600.0,
+                Buckets: buckets,
+                HistoryRows: historyRows);
+        }
+
+        public static void ExportCsv(string filePath, IEnumerable<AnalyticsHistoryRow> rows)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("Timestamp,ProdOrder,Template,Copies,Machine,PrintType");
+            foreach (var r in rows)
+            {
+                string type = r.IsUniqueFirstPrint ? "Unique" : "Reprint";
+                sb.AppendLine(
+                    $"\"{r.Entry.Timestamp:yyyy-MM-dd HH:mm:ss}\",\"{r.Entry.ProdOrder}\",\"{r.Entry.Template}\",{r.Entry.Copies},\"{r.Entry.Machine}\",\"{type}\"");
+            }
+            File.WriteAllText(filePath, sb.ToString(), Encoding.UTF8);
         }
     }
 }
