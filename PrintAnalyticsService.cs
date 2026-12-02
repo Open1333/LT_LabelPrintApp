@@ -50,7 +50,7 @@ namespace RickyLabelPrintApp
                 Directory.CreateDirectory(dir);
 
                 string safeMachine = string.Concat(Environment.MachineName.Where(c => !Path.GetInvalidFileNameChars().Contains(c)));
-                string filePath = Path.Combine(dir, $"prints_{safeMachine}.jsonl");
+                string filePath = Path.Combine(dir, $"prints_{safeMachine}_{DateTime.Now:yyyy-MM}.jsonl");
 
                 var entry = new PrintLogEntry(
                     DateTime.Now,
