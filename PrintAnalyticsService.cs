@@ -146,7 +146,7 @@ namespace RickyLabelPrintApp
                     {
                         int c = g.Count();
                         return new AnalyticsChartBucket(
-                            g.Key.ToString("MMM yy", CultureInfo.InvariantCulture),
+                            g.Key.ToString("MMM/yy", CultureInfo.InvariantCulture),
                             g.Key,
                             g.Key.AddMonths(1).AddDays(-1),
                             c,
@@ -163,7 +163,7 @@ namespace RickyLabelPrintApp
                     {
                         int c = g.Count();
                         return new AnalyticsChartBucket(
-                            g.Key.ToString("dd/MM", CultureInfo.InvariantCulture),
+                            g.Key.ToString("dd/MMM/yy", CultureInfo.InvariantCulture),
                             g.Key,
                             g.Key,
                             c,

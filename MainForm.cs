@@ -4175,8 +4175,8 @@ namespace RickyLabelPrintApp
             _cmbAnalyticsRange.SelectedIndex = 0;
             _cmbAnalyticsRange.SelectedIndexChanged += (s, e) => ApplyAnalyticsRangePreset();
 
-            _dtAnalyticsFrom = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd-MM-yyyy", Width = 112, Margin = new Padding(0, 5, 4, 0), Value = DateTime.Today.AddDays(-13) };
-            _dtAnalyticsTo = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd-MM-yyyy", Width = 112, Margin = new Padding(0, 5, 8, 0), Value = DateTime.Today };
+            _dtAnalyticsFrom = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MMM/yy", Width = 115, Margin = new Padding(0, 5, 4, 0), Value = DateTime.Today.AddDays(-13) };
+            _dtAnalyticsTo = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MMM/yy", Width = 115, Margin = new Padding(0, 5, 8, 0), Value = DateTime.Today };
             _dtAnalyticsFrom.ValueChanged += (s, e) => OnCustomDateChanged();
             _dtAnalyticsTo.ValueChanged += (s, e) => OnCustomDateChanged();
 
