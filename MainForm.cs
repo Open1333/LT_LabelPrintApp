@@ -4402,7 +4402,7 @@ namespace RickyLabelPrintApp
             foreach (var r in rows.Take(1000))
             {
                 _dgvAnalyticsHistory.Rows.Add(
-                    r.Entry.Timestamp.ToString("dd-MMM-yyyy HH:mm"),
+                    r.Entry.Timestamp.ToString("dd-MM-yyyy HH:mm:ss"),
                     r.Entry.ProdOrder,
                     r.Entry.Template,
                     r.Entry.Copies,
