@@ -4278,7 +4278,7 @@ namespace RickyLabelPrintApp
         private Label AddKpiCard(TableLayoutPanel grid, int col, string title, string value, Color accent)
         {
             var card = new Panel { Dock = DockStyle.Fill, Height = 74, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(10, 6, 10, 6), Margin = new Padding(4) };
-            var lblVal = new Label { Text = value, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 15f, FontStyle.Bold), ForeColor = accent, TextAlign = ContentAlignment.MiddleLeft };
+            var lblVal = new Label { Text = value, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = accent, TextAlign = ContentAlignment.MiddleLeft };
             var lblTitle = new Label { Text = title, Dock = DockStyle.Top, Height = 20, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = Color.DimGray };
             card.Controls.Add(lblVal);
             card.Controls.Add(lblTitle);
@@ -4363,7 +4363,8 @@ namespace RickyLabelPrintApp
             var dash = PrintAnalyticsService.BuildDashboard(_allAnalyticsEntries, from, to, _cmbAnalyticsTemplate.Text, byMonth);
 
             _lblStatUniqueAll.Text = dash.UniqueOrders.ToString("N0");
-            _lblStatHoursSaved.Text = $"{dash.HoursSaved:F1} hrs";
+            double minsSaved = dash.HoursSaved * 60.0;
+            _lblStatHoursSaved.Text = $"{dash.HoursSaved:F1} hrs ({dash.HoursSaved * 60.0:F1} min)";
             _lblStatTotalPrints.Text = dash.TotalPrintEvents.ToString("N0");
             _lblStatReprints.Text = dash.ReprintCount.ToString("N0");
 
@@ -4433,7 +4434,7 @@ namespace RickyLabelPrintApp
                 if (hit >= 0 && hit < _analyticsBuckets.Count)
                 {
                     var b = _analyticsBuckets[hit];
-                    _analyticsTip.Show($"{b.Label}: {b.UniqueCount} unique order(s) • {b.HoursSaved:F2} hrs saved (click to filter)", _pnlAnalyticsChart, e.X + 12, e.Y - 24);
+                    _analyticsTip.Show($"{b.Label}: {b.UniqueCount} unique order(s) • {b.HoursSaved:F2} hrs ({b.HoursSaved * 60.0:F1} min) saved (click to filter)", _pnlAnalyticsChart, e.X + 12, e.Y - 24);
                 }
                 else
                 {
