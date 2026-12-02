@@ -39,7 +39,7 @@ namespace RickyLabelPrintApp
         public const string DefaultAnalyticsDir =
             @"\\bosch.com\Dfsrb\DfsSG\DIV\DC\DCSG\SHARED_FA\Workshop\DCL-LT\label-LT\LabelApp\Analytics";
 
-        public const double SecondsSavedPerOrder = 71.0; // 81s manual -> 10s automated
+        public const double SecondsSavedPerOrder = 70.0; // 80s manual -> 10s automated
 
         public static void LogPrint(string prodOrder, string template, int copies, string? analyticsDir = null)
         {
