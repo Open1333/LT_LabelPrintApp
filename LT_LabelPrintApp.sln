@@ -1,9 +1,9 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
-VisualStudioVersion = 17.14.36616.10 d17.14
+VisualStudioVersion = 17.14.36616.10
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RickyLabelPrintApp", "RickyLabelPrintApp.csproj", "{C67722F3-901C-4F8F-A9C0-4DB3ACD9AEE0}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LT_LabelPrintApp", "LT_LabelPrintApp.csproj", "{C67722F3-901C-4F8F-A9C0-4DB3ACD9AEE0}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

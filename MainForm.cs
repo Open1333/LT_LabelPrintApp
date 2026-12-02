@@ -192,6 +192,19 @@ namespace RickyLabelPrintApp
             };
         }
 
+        private static void RenameOldShortcut()
+        {
+            try
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string oldLink = Path.Combine(desktop, "RickyLabelPrintApp.appref-ms");
+                string newLink = Path.Combine(desktop, "Your New App Name.appref-ms"); // <-- change this
+                if (File.Exists(oldLink) && !File.Exists(newLink))
+                    File.Move(oldLink, newLink);
+            }
+            catch { }
+        }
+
         private readonly System.Text.StringBuilder _scanBuffer = new();
         private DateTime _lastScanKeyTime = DateTime.MinValue;
 
