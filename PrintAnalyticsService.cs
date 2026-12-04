@@ -26,13 +26,21 @@ namespace RickyLabelPrintApp
         PrintLogEntry Entry,
         bool IsUniqueFirstPrint);
 
+    public record AnalyticsSlice(
+        string Label,
+        int Count,
+        double Percentage);
+
     public record AnalyticsDashboardData(
         int UniqueOrders,
         int TotalPrintEvents,
         int ReprintCount,
         double HoursSaved,
         List<AnalyticsChartBucket> Buckets,
-        List<AnalyticsHistoryRow> HistoryRows);
+        List<AnalyticsHistoryRow> HistoryRows,
+        List<AnalyticsSlice> TemplateBreakdown,
+        List<AnalyticsSlice> PrintTypeBreakdown,
+        List<AnalyticsSlice> MachineBreakdown);
 
     public static class PrintAnalyticsService
     {
@@ -172,13 +180,47 @@ namespace RickyLabelPrintApp
                     .ToList();
             }
 
+            // Breakdown by Label Template (Unique Orders)
+            var templateBreakdown = uniqueInRange
+                .GroupBy(r => string.IsNullOrWhiteSpace(r.Entry.Template) ? "UNKNOWN" : r.Entry.Template.Trim(),
+                         StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(g => g.Count())
+                .Select(g => new AnalyticsSlice(
+                    g.Key,
+                    g.Count(),
+                    uniqueCount > 0 ? (g.Count() * 100.0 / uniqueCount) : 0))
+                .ToList();
+
+            // Breakdown by Print Type (Unique vs. Reprint)
+            var printTypeBreakdown = totalEvents > 0
+                ? new List<AnalyticsSlice>
+                  {
+                      new("Unique", uniqueCount, uniqueCount * 100.0 / totalEvents),
+                      new("Reprint", reprints, reprints * 100.0 / totalEvents)
+                  }
+                : new List<AnalyticsSlice>();
+
+            // Breakdown by Workstation (PC Name)
+            var machineBreakdown = uniqueInRange
+                .GroupBy(r => string.IsNullOrWhiteSpace(r.Entry.Machine) ? "UNKNOWN" : r.Entry.Machine.Trim(),
+                         StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(g => g.Count())
+                .Select(g => new AnalyticsSlice(
+                    g.Key,
+                    g.Count(),
+                    uniqueCount > 0 ? (g.Count() * 100.0 / uniqueCount) : 0))
+                .ToList();
+
             return new AnalyticsDashboardData(
                 UniqueOrders: uniqueCount,
                 TotalPrintEvents: totalEvents,
                 ReprintCount: reprints,
                 HoursSaved: (uniqueCount * SecondsSavedPerOrder) / 3600.0,
                 Buckets: buckets,
-                HistoryRows: historyRows);
+                HistoryRows: historyRows,
+                TemplateBreakdown: templateBreakdown,
+                PrintTypeBreakdown: printTypeBreakdown,
+                MachineBreakdown: machineBreakdown);
         }
 
         public static void ExportCsv(string filePath, IEnumerable<AnalyticsHistoryRow> rows)

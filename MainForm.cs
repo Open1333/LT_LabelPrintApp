@@ -4247,18 +4247,19 @@ namespace RickyLabelPrintApp
             _lblStatTotalPrints = AddKpiCard(kpiGrid, 2, "Total Print Events", "0", Color.FromArgb(10, 88, 202));
             _lblStatReprints = AddKpiCard(kpiGrid, 3, "Reprints (Excluded)", "0", Color.FromArgb(180, 100, 0));
 
-            // Row 2: Split Chart (Top) + Searchable History Table (Bottom)
-            var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 260 };
+            // Row 2: Split 4-Chart Dashboard (Top) + Searchable History Table (Bottom)
+            var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 380 };
 
-            var grpChart = new GroupBox { Text = " 📈 Unique Orders Printed (Hover for details • Click any bar to filter history) ", Dock = DockStyle.Fill, Padding = new Padding(8) };
-            _pnlAnalyticsChart = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Cursor = Cursors.Hand };
-            typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(_pnlAnalyticsChart, true, null);
-            _pnlAnalyticsChart.Paint += DrawAnalyticsChart;
-            _pnlAnalyticsChart.Resize += (s, e) => _pnlAnalyticsChart.Invalidate();
-            _pnlAnalyticsChart.MouseMove += OnAnalyticsChartMouseMove;
-            _pnlAnalyticsChart.MouseLeave += (s, e) => { _hoveredBarIndex = -1; _analyticsTip.Hide(_pnlAnalyticsChart); _pnlAnalyticsChart.Invalidate(); };
-            _pnlAnalyticsChart.MouseClick += OnAnalyticsChartMouseClick;
-            grpChart.Controls.Add(_pnlAnalyticsChart);
+            var grpChart = new GroupBox { Text = " 📊 Interactive Analytics Charts (Hover for details • Click any chart to filter) ", Dock = DockStyle.Fill, Padding = new Padding(8) };
+            AttachAnalyticsCharts(
+                grpChart,
+                _cmbAnalyticsTemplate,
+                _txtAnalyticsSearch,
+                bucket =>
+                {
+                    _selectedBarBucket = (_selectedBarBucket == bucket) ? null : bucket;
+                    BindAnalyticsHistoryGrid();
+                });
             split.Panel1.Controls.Add(grpChart);
 
             var grpHistory = new GroupBox { Text = " 🗂️ Print History ", Dock = DockStyle.Fill, Padding = new Padding(8) };
@@ -4268,11 +4269,14 @@ namespace RickyLabelPrintApp
 
             var histBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
             histBar.Controls.Add(new Label { Text = "🔍 Search Order / PC:", AutoSize = true, Font = new Font("Segoe UI", 9f, FontStyle.Bold), Margin = new Padding(0, 6, 6, 0) });
+
             _txtAnalyticsSearch = new TextBox { Width = 200, PlaceholderText = "Type Order No or PC...", Margin = new Padding(0, 3, 12, 0) };
             _txtAnalyticsSearch.TextChanged += (s, e) => BindAnalyticsHistoryGrid();
+
             _lblActiveBarFilter = new Label { Text = "", AutoSize = true, ForeColor = Color.FromArgb(10, 88, 202), Font = new Font("Segoe UI", 9f, FontStyle.Bold), Margin = new Padding(0, 6, 6, 0) };
             _btnClearBarFilter = new Button { Text = "✕ Clear Bar Filter", AutoSize = true, Visible = false, Margin = new Padding(0, 2, 0, 0) };
-            _btnClearBarFilter.Click += (s, e) => { _selectedBarBucket = null; _pnlAnalyticsChart.Invalidate(); BindAnalyticsHistoryGrid(); };
+            _btnClearBarFilter.Click += (s, e) => { _selectedBarBucket = null; BindAnalyticsHistoryGrid(); };
+
             histBar.Controls.AddRange(new Control[] { _txtAnalyticsSearch, _lblActiveBarFilter, _btnClearBarFilter });
 
             _dgvAnalyticsHistory = new DataGridView
@@ -4299,12 +4303,21 @@ namespace RickyLabelPrintApp
             grpHistory.Controls.Add(histLayout);
             split.Panel2.Controls.Add(grpHistory);
 
+            AttachAnalyticsCharts(
+                grpChart,
+                _cmbAnalyticsTemplate,
+                _txtAnalyticsSearch,
+                bucket =>
+                {
+                    _selectedBarBucket = (_selectedBarBucket == bucket) ? null : bucket;
+                    BindAnalyticsHistoryGrid();
+                });
+
             layout.Controls.Add(topBar, 0, 0);
             layout.Controls.Add(kpiGrid, 0, 1);
             layout.Controls.Add(split, 0, 2);
             parent.Controls.Add(layout);
         }
-
         private Label AddKpiCard(TableLayoutPanel grid, int col, string title, string value, Color accent)
         {
             var card = new Panel { Dock = DockStyle.Fill, Height = 74, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(10, 6, 10, 6), Margin = new Padding(4) };
@@ -4393,14 +4406,14 @@ namespace RickyLabelPrintApp
             var dash = PrintAnalyticsService.BuildDashboard(_allAnalyticsEntries, from, to, _cmbAnalyticsTemplate.Text, byMonth);
 
             _lblStatUniqueAll.Text = dash.UniqueOrders.ToString("N0");
-            double minsSaved = dash.HoursSaved * 60.0;
             _lblStatHoursSaved.Text = $"{dash.HoursSaved:F1} hrs ({dash.HoursSaved * 60.0:F1} min)";
             _lblStatTotalPrints.Text = dash.TotalPrintEvents.ToString("N0");
             _lblStatReprints.Text = dash.ReprintCount.ToString("N0");
 
             _analyticsBuckets = dash.Buckets;
             _currentAnalyticsRows = dash.HistoryRows;
-            _pnlAnalyticsChart.Invalidate();
+
+            UpdateAnalyticsCharts(dash);
             BindAnalyticsHistoryGrid();
         }
 
@@ -4537,5 +4550,50 @@ namespace RickyLabelPrintApp
                     g.DrawString(b.Label, axisFont, Brushes.DimGray, x - 2, padTop + plotH + 6);
             }
         }
+
+        #region Analytics Charts Integration
+
+        private readonly AnalyticsChartsPanel _analyticsCharts = new() { Dock = DockStyle.Fill };
+
+        /// <summary>
+        /// Replaces your old single chart container with the 4-chart interactive dashboard.
+        /// Call once during your Analytics tab setup.
+        /// </summary>
+        private void AttachAnalyticsCharts(
+            Control chartHostContainer,
+            ComboBox? templateComboBox = null,
+            TextBox? searchTextBox = null,
+            Action<AnalyticsChartBucket>? onBucketClicked = null,
+            Action<string>? onPrintTypeClicked = null)
+        {
+            chartHostContainer.Controls.Clear();
+            chartHostContainer.Controls.Add(_analyticsCharts);
+
+            _analyticsCharts.TemplateSliceClicked += tmpl =>
+            {
+                if (templateComboBox != null && templateComboBox.Items.Contains(tmpl))
+                    templateComboBox.SelectedItem = tmpl;
+            };
+
+            _analyticsCharts.MachineBarClicked += pcName =>
+            {
+                if (searchTextBox != null)
+                    searchTextBox.Text = pcName;
+            };
+
+            _analyticsCharts.BucketClicked += bucket => onBucketClicked?.Invoke(bucket);
+            _analyticsCharts.PrintTypeSliceClicked += type => onPrintTypeClicked?.Invoke(type);
+        }
+
+        /// <summary>
+        /// Updates all 4 charts whenever the Analytics dashboard refreshes.
+        /// </summary>
+        private void UpdateAnalyticsCharts(AnalyticsDashboardData data)
+        {
+            _analyticsCharts.SetData(data);
+        }
+
+        #endregion
+
     }
 }
