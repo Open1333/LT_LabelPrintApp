@@ -41,7 +41,7 @@ namespace RickyLabelPrintApp
             ColorGreen, ColorBlue, ColorAmber, ColorPurple, ColorTeal, ColorRed
         };
 
-        public event Action<AnalyticsChartBucket>? BucketClicked;
+        public event Action<AnalyticsChartBucket?>? BucketClicked;
         public event Action<string>? TemplateSliceClicked;
         public event Action<string>? PrintTypeSliceClicked;
         public event Action<string>? MachineBarClicked;
@@ -285,13 +285,13 @@ namespace RickyLabelPrintApp
 
         private void ShowTip(Control c, string text) { if (_lastTip != text) { _lastTip = text; _toolTip.SetToolTip(c, text); } }
         private void OnBarMove(object? s, MouseEventArgs e) { var h = _barHits.FirstOrDefault(x => x.Rect.Contains(e.Location)); ShowTip((Control)s!, h.Bucket != null ? $"{h.Bucket.Label}: {h.Bucket.UniqueCount} unique ({h.Bucket.HoursSaved:0.00} hrs)" : ""); }
-        private void OnBarClick(object? s, MouseEventArgs e) { var h = _barHits.FirstOrDefault(x => x.Rect.Contains(e.Location)); if (h.Bucket != null) BucketClicked?.Invoke(h.Bucket); }
+        private void OnBarClick(object? s, MouseEventArgs e) { var h = _barHits.FirstOrDefault(x => x.Rect.Contains(e.Location)); BucketClicked?.Invoke(h.Bucket); }
         private void OnPieMove(object? s, MouseEventArgs e) { var x = HitPie(e.Location, _pieBounds, _pieHits); ShowTip((Control)s!, x != null ? $"{x.Label}: {x.Count} ({x.Percentage:0.0}%)" : ""); }
-        private void OnPieClick(object? s, MouseEventArgs e) { var x = HitPie(e.Location, _pieBounds, _pieHits); if (x != null) TemplateSliceClicked?.Invoke(x.Label); }
+        private void OnPieClick(object? s, MouseEventArgs e) { var x = HitPie(e.Location, _pieBounds, _pieHits); TemplateSliceClicked?.Invoke(x?.Label ?? ""); }
         private void OnDoughnutMove(object? s, MouseEventArgs e) { var x = HitPie(e.Location, _doughnutBounds, _doughnutHits); ShowTip((Control)s!, x != null ? $"{x.Label}: {x.Count} ({x.Percentage:0.0}%)" : ""); }
-        private void OnDoughnutClick(object? s, MouseEventArgs e) { var x = HitPie(e.Location, _doughnutBounds, _doughnutHits); if (x != null) PrintTypeSliceClicked?.Invoke(x.Label); }
+        private void OnDoughnutClick(object? s, MouseEventArgs e) { var x = HitPie(e.Location, _doughnutBounds, _doughnutHits); PrintTypeSliceClicked?.Invoke(x?.Label ?? ""); }
         private void OnMachineMove(object? s, MouseEventArgs e) { var h = _machineHits.FirstOrDefault(x => x.Rect.Contains(e.Location)); ShowTip((Control)s!, h.Slice != null ? $"{h.Slice.Label}: {h.Slice.Count} ({h.Slice.Percentage:0.0}%)" : ""); }
-        private void OnMachineClick(object? s, MouseEventArgs e) { var h = _machineHits.FirstOrDefault(x => x.Rect.Contains(e.Location)); if (h.Slice != null) MachineBarClicked?.Invoke(h.Slice.Label); }
+        private void OnMachineClick(object? s, MouseEventArgs e) { var h = _machineHits.FirstOrDefault(x => x.Rect.Contains(e.Location)); MachineBarClicked?.Invoke(h.Slice?.Label ?? ""); }
 
         private static AnalyticsSlice? HitPie(Point pt, RectangleF b, List<(float Start, float Sweep, AnalyticsSlice Slice)> hits)
         {

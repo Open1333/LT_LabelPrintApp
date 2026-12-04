@@ -104,11 +104,15 @@ namespace RickyLabelPrintApp
         }
 
         public static AnalyticsDashboardData BuildDashboard(
-            List<PrintLogEntry> allEntries,
-            DateTime? fromDate,
-            DateTime? toDate,
-            string? templateFilter,
-            bool groupByMonth)
+    List<PrintLogEntry> allEntries,
+    DateTime? fromDate,
+    DateTime? toDate,
+    string? templateFilter,
+    bool groupByMonth,
+    DateTime? bucketStart = null,
+    DateTime? bucketEnd = null,
+    string? printTypeFilter = null,
+    string? searchFilter = null)
         {
             // Determine the all-time first print for each ProdOrder so reprints never double-count
             var firstPrintPerOrder = allEntries
@@ -122,9 +126,16 @@ namespace RickyLabelPrintApp
             {
                 if (fromDate.HasValue && e.Timestamp.Date < fromDate.Value.Date) return false;
                 if (toDate.HasValue && e.Timestamp.Date > toDate.Value.Date) return false;
+                if (bucketStart.HasValue && e.Timestamp.Date < bucketStart.Value.Date) return false;
+                if (bucketEnd.HasValue && e.Timestamp.Date > bucketEnd.Value.Date) return false;
                 if (!string.IsNullOrWhiteSpace(templateFilter) &&
                     !templateFilter.Equals("All Templates", StringComparison.OrdinalIgnoreCase) &&
                     !e.Template.Equals(templateFilter, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (!string.IsNullOrWhiteSpace(searchFilter) &&
+                    !e.ProdOrder.Contains(searchFilter, StringComparison.OrdinalIgnoreCase) &&
+                    !e.Machine.Contains(searchFilter, StringComparison.OrdinalIgnoreCase) &&
+                    !e.Template.Contains(searchFilter, StringComparison.OrdinalIgnoreCase))
                     return false;
                 return true;
             }).ToList();
@@ -139,15 +150,26 @@ namespace RickyLabelPrintApp
                 })
                 .ToList();
 
+            if (!string.IsNullOrWhiteSpace(printTypeFilter))
+            {
+                bool wantUnique = printTypeFilter.Equals("Unique", StringComparison.OrdinalIgnoreCase);
+                historyRows = historyRows.Where(r => r.IsUniqueFirstPrint == wantUnique).ToList();
+            }
+
             var uniqueInRange = historyRows.Where(r => r.IsUniqueFirstPrint).ToList();
             int uniqueCount = uniqueInRange.Count;
             int totalEvents = historyRows.Count;
             int reprints = Math.Max(0, totalEvents - uniqueCount);
 
+            // If filtered specifically to "Reprint", show breakdowns for reprints instead of empty
+            var chartSource = string.Equals(printTypeFilter, "Reprint", StringComparison.OrdinalIgnoreCase)
+                ? historyRows
+                : uniqueInRange;
+
             List<AnalyticsChartBucket> buckets;
             if (groupByMonth)
             {
-                buckets = uniqueInRange
+                buckets = chartSource
                     .GroupBy(r => new DateTime(r.Entry.Timestamp.Year, r.Entry.Timestamp.Month, 1))
                     .OrderBy(g => g.Key)
                     .Select(g =>
@@ -164,7 +186,7 @@ namespace RickyLabelPrintApp
             }
             else
             {
-                buckets = uniqueInRange
+                buckets = chartSource
                     .GroupBy(r => r.Entry.Timestamp.Date)
                     .OrderBy(g => g.Key)
                     .Select(g =>
@@ -180,35 +202,33 @@ namespace RickyLabelPrintApp
                     .ToList();
             }
 
-            // Breakdown by Label Template (Unique Orders)
-            var templateBreakdown = uniqueInRange
+            var templateBreakdown = chartSource
                 .GroupBy(r => string.IsNullOrWhiteSpace(r.Entry.Template) ? "UNKNOWN" : r.Entry.Template.Trim(),
                          StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Count())
                 .Select(g => new AnalyticsSlice(
                     g.Key,
                     g.Count(),
-                    uniqueCount > 0 ? (g.Count() * 100.0 / uniqueCount) : 0))
+                    chartSource.Count > 0 ? (g.Count() * 100.0 / chartSource.Count) : 0))
                 .ToList();
 
-            // Breakdown by Print Type (Unique vs. Reprint)
-            var printTypeBreakdown = totalEvents > 0
-                ? new List<AnalyticsSlice>
-                  {
-                      new("Unique", uniqueCount, uniqueCount * 100.0 / totalEvents),
-                      new("Reprint", reprints, reprints * 100.0 / totalEvents)
-                  }
-                : new List<AnalyticsSlice>();
+            var printTypeBreakdown = new List<AnalyticsSlice>();
+            if (totalEvents > 0)
+            {
+                if (uniqueCount > 0)
+                    printTypeBreakdown.Add(new AnalyticsSlice("Unique", uniqueCount, uniqueCount * 100.0 / totalEvents));
+                if (reprints > 0)
+                    printTypeBreakdown.Add(new AnalyticsSlice("Reprint", reprints, reprints * 100.0 / totalEvents));
+            }
 
-            // Breakdown by Workstation (PC Name)
-            var machineBreakdown = uniqueInRange
+            var machineBreakdown = chartSource
                 .GroupBy(r => string.IsNullOrWhiteSpace(r.Entry.Machine) ? "UNKNOWN" : r.Entry.Machine.Trim(),
                          StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Count())
                 .Select(g => new AnalyticsSlice(
                     g.Key,
                     g.Count(),
-                    uniqueCount > 0 ? (g.Count() * 100.0 / uniqueCount) : 0))
+                    chartSource.Count > 0 ? (g.Count() * 100.0 / chartSource.Count) : 0))
                 .ToList();
 
             return new AnalyticsDashboardData(
@@ -222,7 +242,6 @@ namespace RickyLabelPrintApp
                 PrintTypeBreakdown: printTypeBreakdown,
                 MachineBreakdown: machineBreakdown);
         }
-
         public static void ExportCsv(string filePath, IEnumerable<AnalyticsHistoryRow> rows)
         {
             var sb = new StringBuilder();
