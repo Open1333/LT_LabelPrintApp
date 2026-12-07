@@ -4,20 +4,176 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 
 namespace RickyLabelPrintApp
 {
+    /// <summary>
+    /// Saves and loads operator-edited label fields per Production Order on the shared network folder
+    /// so all PCs see the updated values immediately.
+    /// </summary>
+    public static class SharedFieldMemoryService
+    {
+        public const string DefaultNetworkBaseDir =
+            @"\\bosch.com\Dfsrb\DfsSG\DIV\DC\DCSG\SHARED_FA\Workshop\DCL-LT\label-LT\LabelApp\FieldMemory";
+
+        // Persistent keys that should be remembered across all PCs when edited
+        private static readonly string[] PersistedKeys =
+        {
+            "template_type",
+            "prod_order",
+            "mat_no",
+            "order_qty",
+            "print_copies",
+            "sales_order",
+            "item_no",
+            "customer_short",
+            "customer_no",
+            "customer_name",
+            "customer_po",
+            "cust_mat_no",
+            "cust_job_no",
+            "bs_size",
+            "bs_length",
+            "runner_blk_qty",
+            "rail_length",
+            "t1_length",
+            "use_cln",
+            "cln_text"
+        };
+
+        /// <summary>
+        /// Resolves the shared FieldMemory directory next to the Production Order folder on the network share.
+        /// Falls back to DefaultNetworkBaseDir or a local FieldMemory folder if offline.
+        /// </summary>
+        public static string GetMemoryDir(string? pdfOrTargetPath = null)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(pdfOrTargetPath))
+                {
+                    string full = Path.GetFullPath(pdfOrTargetPath);
+                    string? dir = File.Exists(full) || full.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetDirectoryName(full)
+                        : full;
+
+                    if (!string.IsNullOrWhiteSpace(dir))
+                    {
+                        // Place "FieldMemory" alongside "Production Order" & "Analytics" in ...\LabelApp\FieldMemory
+                        DirectoryInfo? parent = Directory.GetParent(dir);
+                        string candidate = parent != null
+                            ? Path.Combine(parent.FullName, "FieldMemory")
+                            : Path.Combine(dir, "FieldMemory");
+
+                        Directory.CreateDirectory(candidate);
+                        return candidate;
+                    }
+                }
+
+                Directory.CreateDirectory(DefaultNetworkBaseDir);
+                return DefaultNetworkBaseDir;
+            }
+            catch
+            {
+                string fallback = Path.Combine(AppContext.BaseDirectory, "FieldMemory");
+                try { Directory.CreateDirectory(fallback); } catch { }
+                return fallback;
+            }
+        }
+
+        private static string GetOrderKey(string? prodOrder, string? pdfPath)
+        {
+            string key = (prodOrder ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(pdfPath))
+            {
+                key = Path.GetFileNameWithoutExtension(pdfPath).Replace("Production_Order_", "").Trim();
+            }
+            return string.Concat(key.Where(c => !Path.GetInvalidFileNameChars().Contains(c)));
+        }
+
+        public static string GetMemoryFilePath(string? prodOrder, string? pdfOrTargetPath = null)
+        {
+            string key = GetOrderKey(prodOrder, pdfOrTargetPath);
+            if (string.IsNullOrWhiteSpace(key)) return "";
+            string dir = GetMemoryDir(pdfOrTargetPath);
+            return Path.Combine(dir, $"{key}.json");
+        }
+
+        /// <summary>
+        /// Saves edited fields for a Production Order to the shared network folder.
+        /// </summary>
+        public static void SaveOrderFields(string? prodOrder, Dictionary<string, string> fields, string? pdfOrTargetPath = null)
+        {
+            string filePath = GetMemoryFilePath(prodOrder, pdfOrTargetPath);
+            if (string.IsNullOrWhiteSpace(filePath)) return;
+
+            try
+            {
+                var toSave = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string k in PersistedKeys)
+                {
+                    if (fields.TryGetValue(k, out string? val) && val != null)
+                        toSave[k] = val;
+                }
+
+                toSave["updated_by"] = Environment.MachineName;
+                toSave["updated_at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
+                var options = new JsonSerializerOptions { WriteIndented = true };
+                string json = JsonSerializer.Serialize(toSave, options);
+
+                // Write safely with FileShare.ReadWrite
+                using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+                using var sw = new StreamWriter(fs, Encoding.UTF8);
+                sw.Write(json);
+            }
+            catch
+            {
+                // Never crash UI if network share has a momentary hiccup
+            }
+        }
+
+        /// <summary>
+        /// Loads saved field overrides for a Production Order from the shared network folder and overlays them.
+        /// </summary>
+        public static bool ApplySavedOverrides(Dictionary<string, string> data, string? pdfOrTargetPath = null)
+        {
+            string prodOrder = data.GetValueOrDefault("prod_order", "");
+            string filePath = GetMemoryFilePath(prodOrder, pdfOrTargetPath);
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                return false;
+
+            try
+            {
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                string json = sr.ReadToEnd();
+
+                var saved = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                if (saved == null) return false;
+
+                foreach (var kv in saved)
+                {
+                    if (kv.Key.Equals("updated_by", StringComparison.OrdinalIgnoreCase) ||
+                        kv.Key.Equals("updated_at", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    data[kv.Key] = kv.Value ?? "";
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     public static class PDFOrderExtractor
     {
-        /// <summary>
-        /// Extracts text using exact SAP Production Order column coordinates:
-        /// - Header Left Column:  X < 368.0  (Order Type, Sales Order, Customer No, Customer PO, SO Text, Prod. Order Text)
-        /// - Header Right Column: X >= 368.0 (Ord No., Mat No., Order Quantity, Length, Hole pattern, Distance T2, Accuracy, etc.)
-        /// - Body Table Section:  Full width (Component Overview / Operation Overview)
-        /// </summary>
         public static string ExtractRawText(string pdfPath)
         {
             var sb = new StringBuilder();
@@ -32,8 +188,7 @@ namespace RickyLabelPrintApp
                     continue;
                 }
 
-                // Find the Y coordinate where the lower table ("Component Overview" or "Operation Overview" or "___") starts
-                double tableTopY = 210.0; // Default SAP header/table boundary
+                double tableTopY = 210.0;
                 foreach (var w in words)
                 {
                     if (w.Text.StartsWith("____") || w.Text == "Component" || w.Text == "Operation")
@@ -43,8 +198,6 @@ namespace RickyLabelPrintApp
                     }
                 }
 
-                // Page 1 has the 2-column SAP Header (Left Column X < 368, Right Column X >= 368).
-                // Pages 2 & 3 only have a compact top banner.
                 if (page.Number == 1)
                 {
                     var leftWords = words.Where(w => w.BoundingBox.Bottom > tableTopY && w.BoundingBox.Left < 368.0).ToList();
@@ -152,10 +305,9 @@ namespace RickyLabelPrintApp
             var poMatch = Regex.Match(text, @"Customer Purchase Order\s*:\s*([^\r\n]+)", RegexOptions.IgnoreCase);
             if (poMatch.Success) data["customer_po"] = poMatch.Groups[1].Value.Trim();
 
-            // 5. SO Text & Prod Order Text Parsing (Strictly inside Left Header before ===END_LEFT_HEADER===)
+            // 5. SO Text & Prod Order Text Parsing
             void ParseCustomerTextLine(string lineText)
             {
-                // 0. Handle "Part No.: JLNSK20" (or "Part No: ...") inside SO Text / Prod. Order Text
                 var partNoMatch = Regex.Match(lineText, @"Part\s*No\.?\s*:\s*([A-Z0-9\-_]+)", RegexOptions.IgnoreCase);
                 if (partNoMatch.Success)
                 {
@@ -163,7 +315,6 @@ namespace RickyLabelPrintApp
                     return;
                 }
 
-                // 1. Handle "MAT_NO;JOB : JOB_NO" or "MAT_NO JOB : JOB_NO" format
                 var jobDelimMatch = Regex.Match(lineText, @"^(.*?)(?:\s*;\s*|\s+)JOB\s*:\s*(.+)$", RegexOptions.IgnoreCase);
                 if (jobDelimMatch.Success)
                 {
@@ -171,7 +322,6 @@ namespace RickyLabelPrintApp
                     string rawJob = jobDelimMatch.Groups[2].Value.Trim(' ', ';', ':');
                     data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
                 }
-                // 2. Handle "MAT_NO;JOB_NO" format (e.g. "401100ST5975;FT4090")
                 else if (lineText.Contains(';'))
                 {
                     var semiTokens = lineText.Split(new[] { ';' }, 2, StringSplitOptions.RemoveEmptyEntries);
@@ -182,7 +332,6 @@ namespace RickyLabelPrintApp
                         data["cust_job_no"] = Regex.Replace(rawJob.Replace(";", " "), @"\s{2,}", " ").Trim();
                     }
                 }
-                // 3. Handle exact 2-token format (e.g. "MSC1182 57689-E4"), ignoring long plain-text notes
                 else
                 {
                     var tokens = lineText.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -391,6 +540,9 @@ namespace RickyLabelPrintApp
                 else if (t1Pattern.Success && double.TryParse(t1Pattern.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out double v2))
                     data["t1_length"] = (v2 % 1 == 0) ? ((int)v2).ToString() : v2.ToString("F2", CultureInfo.InvariantCulture);
             }
+
+            // ---> NEW: Overlay any user-edited persistent fields from the shared network folder <---
+            SharedFieldMemoryService.ApplySavedOverrides(data, pdfPath);
 
             return data;
         }

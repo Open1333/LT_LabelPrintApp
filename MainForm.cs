@@ -18,6 +18,8 @@ namespace RickyLabelPrintApp
         private string _currentPdfPath = "";
         private string _currentMailEntryId = "";
         private string _templateType = "Auto-detecting...";
+        private bool _isLoadingPdfFields = false;
+        private System.Windows.Forms.Timer? _fieldSaveDebounceTimer;
 
         // Tab 1 UI Controls: Label Printing & PDF
         private Button btnAutoRefreshToggle = null!, btnOpenPdf = null!, btnReportBug = null!, btnSettings = null!;
@@ -97,7 +99,7 @@ namespace RickyLabelPrintApp
         {
             _updateTimer = new System.Windows.Forms.Timer { Interval = 5 * 60 * 1000 }; // every 5 mins
             _updateTimer.Tick += async (s, e) => await CheckForNetworkUpdateAsync();
-            _updateTimer.Start();   
+            _updateTimer.Start();
         }
 
         private async Task CheckForNetworkUpdateAsync()
@@ -162,6 +164,11 @@ namespace RickyLabelPrintApp
 
             FormClosing += (s, e) =>
             {
+                if (_fieldSaveDebounceTimer != null && _fieldSaveDebounceTimer.Enabled)
+                {
+                    _fieldSaveDebounceTimer.Stop();
+                    SaveCurrentFieldsToNetwork();
+                }
                 if (_sapBatch != null && _sapBatch.IsRunning)
                     _sapBatch.RequestStop();
                 _omsWatchTimer?.Stop(); _adminIdleTimer?.Stop();
@@ -1341,6 +1348,9 @@ namespace RickyLabelPrintApp
             lblPrintStatus = new Label { Text = "", Font = new Font("Segoe UI", 10f, FontStyle.Bold), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
             mainLayout.Controls.Add(lblPrintStatus, 0, 4);
 
+            // Wire persistent network memory auto-save on all editable preview fields
+            WirePersistentFieldEvents();
+
             RefreshSavedPdfTable();
 
             _scannerTimer = new System.Windows.Forms.Timer { Interval = 2500 };
@@ -1367,6 +1377,82 @@ namespace RickyLabelPrintApp
             };
             grid.Controls.Add(tb, colOffset + 1, row);
             return tb;
+        }
+
+        // =====================================================================
+        // SHARED NETWORK PERSISTENT FIELD MEMORY AUTO-SAVE
+        // =====================================================================
+        private void WirePersistentFieldEvents()
+        {
+            _fieldSaveDebounceTimer = new System.Windows.Forms.Timer { Interval = 250 };
+            _fieldSaveDebounceTimer.Tick += (s, e) =>
+            {
+                _fieldSaveDebounceTimer.Stop();
+                SaveCurrentFieldsToNetwork();
+            };
+
+            TextBox[] previewBoxes =
+            {
+                txtProdOrder, txtMatNo, txtSalesOrder, txtItemNo,
+                txtCustomerShort, txtCustomerPo, txtCustMat, txtCustJob,
+                txtBsSize, txtBsLength, txtRunnerBlk, txtRailLength,
+                txtT1Length, txtClnText, txtPrintCopies, txtOrderQty
+            };
+
+            foreach (var tb in previewBoxes)
+            {
+                if (tb != null)
+                    tb.TextChanged += (s, e) => QueueSaveFieldsToNetwork();
+            }
+
+            if (chkUseCln != null)
+                chkUseCln.CheckedChanged += (s, e) => QueueSaveFieldsToNetwork();
+        }
+
+        private void QueueSaveFieldsToNetwork()
+        {
+            if (_isLoadingPdfFields) return;
+            _fieldSaveDebounceTimer?.Stop();
+            _fieldSaveDebounceTimer?.Start();
+        }
+
+        private void SaveCurrentFieldsToNetwork()
+        {
+            if (_isLoadingPdfFields) return;
+
+            string prodOrder = txtProdOrder.Text.Trim();
+            if (string.IsNullOrWhiteSpace(prodOrder) && !string.IsNullOrWhiteSpace(_currentPdfPath))
+            {
+                prodOrder = Path.GetFileNameWithoutExtension(_currentPdfPath)
+                    .Replace("Production_Order_", "", StringComparison.OrdinalIgnoreCase)
+                    .Trim();
+            }
+            if (string.IsNullOrWhiteSpace(prodOrder)) return;
+
+            var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["template_type"] = _templateType,
+                ["prod_order"] = txtProdOrder.Text.Trim(),
+                ["mat_no"] = txtMatNo.Text.Trim(),
+                ["sales_order"] = txtSalesOrder.Text.Trim(),
+                ["item_no"] = txtItemNo.Text.Trim(),
+                ["customer_short"] = txtCustomerShort.Text.Trim(),
+                ["customer_po"] = txtCustomerPo.Text.Trim(),
+                ["cust_mat_no"] = txtCustMat.Text.Trim(),
+                ["cust_job_no"] = txtCustJob.Text.Trim(),
+                ["bs_size"] = txtBsSize.Text.Trim(),
+                ["bs_length"] = txtBsLength.Text.Trim(),
+                ["runner_blk_qty"] = txtRunnerBlk.Text.Trim(),
+                ["rail_length"] = txtRailLength.Text.Trim(),
+                ["t1_length"] = txtT1Length.Text.Trim(),
+                ["order_qty"] = txtOrderQty.Text.Trim(),
+                ["print_copies"] = txtPrintCopies.Text.Trim(),
+                ["use_cln"] = chkUseCln.Checked.ToString(),
+                ["cln_text"] = txtClnText.Text.Trim()
+            };
+
+            string targetPath = !string.IsNullOrWhiteSpace(_currentPdfPath) ? _currentPdfPath : GetCleanTargetDir();
+            SharedFieldMemoryService.SaveOrderFields(prodOrder, fields, targetPath);
         }
 
 
@@ -3065,39 +3151,79 @@ namespace RickyLabelPrintApp
 
         private void LoadPdfFile(string filePath)
         {
-            _currentPdfPath = Path.GetFullPath(filePath);
-            btnOpenPdf.Enabled = btnReportBug.Enabled = true;
+            // Flush any pending edits on the previous order before switching
+            if (_fieldSaveDebounceTimer != null && _fieldSaveDebounceTimer.Enabled)
+            {
+                _fieldSaveDebounceTimer.Stop();
+                SaveCurrentFieldsToNetwork();
+            }
 
-            var data = PDFOrderExtractor.ExtractOrderData(_currentPdfPath);
-            _templateType = data.GetValueOrDefault("template_type", "UNKNOWN");
-            UpdateTemplateFieldVisibility();
+            _isLoadingPdfFields = true;
+            try
+            {
+                _currentPdfPath = Path.GetFullPath(filePath);
+                btnOpenPdf.Enabled = btnReportBug.Enabled = true;
 
-            lblPdfStatus.Text = $"Template: {_templateType}";
-            lblPdfStatus.ForeColor = _templateType != "UNKNOWN" ? Color.Green : Color.Red;
+                var data = PDFOrderExtractor.ExtractOrderData(_currentPdfPath);
+                _templateType = data.GetValueOrDefault("template_type", "UNKNOWN");
+                UpdateTemplateFieldVisibility();
 
-            txtProdOrder.Text = data.GetValueOrDefault("prod_order", "");
-            txtMatNo.Text = data.GetValueOrDefault("mat_no", "");
-            txtSalesOrder.Text = data.GetValueOrDefault("sales_order", "");
-            txtItemNo.Text = data.GetValueOrDefault("item_no", "");
-            txtCustomerPo.Text = data.GetValueOrDefault("customer_po", "");
-            txtCustMat.Text = data.GetValueOrDefault("cust_mat_no", "");
-            txtCustJob.Text = data.GetValueOrDefault("cust_job_no", "");
+                lblPdfStatus.Text = $"Template: {_templateType}";
+                lblPdfStatus.ForeColor = _templateType != "UNKNOWN" ? Color.Green : Color.Red;
 
-            int.TryParse(data.GetValueOrDefault("order_qty", "1"), out int rawQty);
-            int.TryParse(data.GetValueOrDefault("print_copies", "1"), out int printQty);
-            int total = Math.Max(Math.Max(rawQty, printQty), 1);
+                txtProdOrder.Text = data.GetValueOrDefault("prod_order", "");
+                txtMatNo.Text = data.GetValueOrDefault("mat_no", "");
+                txtSalesOrder.Text = data.GetValueOrDefault("sales_order", "");
+                txtItemNo.Text = data.GetValueOrDefault("item_no", "");
+                txtCustomerPo.Text = data.GetValueOrDefault("customer_po", "");
+                txtCustMat.Text = data.GetValueOrDefault("cust_mat_no", "");
+                txtCustJob.Text = data.GetValueOrDefault("cust_job_no", "");
 
-            txtPrintCopies.Text = "1";
-            txtOrderQty.Text = total.ToString("D4");
+                string memoryFile = SharedFieldMemoryService.GetMemoryFilePath(
+                    data.GetValueOrDefault("prod_order", ""),
+                    _currentPdfPath);
+                bool hasSavedMemory = !string.IsNullOrEmpty(memoryFile) && File.Exists(memoryFile);
 
-            txtCustomerShort.Text = _lookup.LookupCompanyShort(data.GetValueOrDefault("customer_name", ""));
-            txtBsSize.Text = data.GetValueOrDefault("bs_size", "");
-            txtBsLength.Text = data.GetValueOrDefault("bs_length", "");
-            txtRunnerBlk.Text = data.GetValueOrDefault("runner_blk_qty", "");
-            txtRailLength.Text = data.GetValueOrDefault("rail_length", "");
-            txtT1Length.Text = data.GetValueOrDefault("t1_length", "");
+                if (hasSavedMemory)
+                {
+                    txtPrintCopies.Text = data.GetValueOrDefault("print_copies", "1");
+                    txtOrderQty.Text = data.GetValueOrDefault("order_qty", "0001");
+                }
+                else
+                {
+                    int.TryParse(data.GetValueOrDefault("order_qty", "1"), out int rawQty);
+                    int.TryParse(data.GetValueOrDefault("print_copies", "1"), out int printQty);
+                    int total = Math.Max(Math.Max(rawQty, printQty), 1);
 
-            ShowStatus($"Loaded: {Path.GetFileName(_currentPdfPath)}");
+                    txtPrintCopies.Text = "1";
+                    txtOrderQty.Text = total.ToString("D4");
+                }
+
+                if (data.TryGetValue("customer_short", out string? savedShort) && !string.IsNullOrWhiteSpace(savedShort))
+                    txtCustomerShort.Text = savedShort;
+                else
+                    txtCustomerShort.Text = _lookup.LookupCompanyShort(data.GetValueOrDefault("customer_name", ""));
+
+                txtBsSize.Text = data.GetValueOrDefault("bs_size", "");
+                txtBsLength.Text = data.GetValueOrDefault("bs_length", "");
+                txtRunnerBlk.Text = data.GetValueOrDefault("runner_blk_qty", "");
+                txtRailLength.Text = data.GetValueOrDefault("rail_length", "");
+                txtT1Length.Text = data.GetValueOrDefault("t1_length", "");
+
+                if (data.TryGetValue("use_cln", out string? savedUseCln) && bool.TryParse(savedUseCln, out bool parsedUseCln))
+                    chkUseCln.Checked = parsedUseCln;
+
+                if (data.TryGetValue("cln_text", out string? savedClnText) && !string.IsNullOrEmpty(savedClnText))
+                    txtClnText.Text = savedClnText;
+
+                ShowStatus(hasSavedMemory
+                    ? $"Loaded: {Path.GetFileName(_currentPdfPath)} (Restored shared network edits)"
+                    : $"Loaded: {Path.GetFileName(_currentPdfPath)}");
+            }
+            finally
+            {
+                _isLoadingPdfFields = false;
+            }
         }
 
         private void ReportParsingBug()
@@ -3689,6 +3815,13 @@ namespace RickyLabelPrintApp
                 return;
             }
 
+            // Ensure any pending field edits are flushed to network memory first
+            if (_fieldSaveDebounceTimer != null && _fieldSaveDebounceTimer.Enabled)
+            {
+                _fieldSaveDebounceTimer.Stop();
+                SaveCurrentFieldsToNetwork();
+            }
+
             var checkedRows = dgvSavedPdfs.Rows.Cast<DataGridViewRow>()
                 .Where(r => Convert.ToBoolean(r.Cells["SelectPrint"].Value ?? false))
                 .ToList();
@@ -3749,8 +3882,6 @@ namespace RickyLabelPrintApp
             // Case 2: Multiple rows checked -> Batch extract & print ZPL labels for every checked PDF!
             int printed = 0, failed = 0;
             string fdMonth = lblFdMonth.Text;
-            bool useCln = chkUseCln.Checked;
-            string clnTxt = txtClnText.Text;
 
             foreach (var row in checkedRows)
             {
@@ -3765,9 +3896,35 @@ namespace RickyLabelPrintApp
                 var data = PDFOrderExtractor.ExtractOrderData(pdfPath);
                 string tmpl = data.GetValueOrDefault("template_type", "UNKNOWN");
 
-                int.TryParse(data.GetValueOrDefault("order_qty", "1"), out int rawQty);
-                int.TryParse(data.GetValueOrDefault("print_copies", "1"), out int pQty);
-                int totalQty = Math.Max(Math.Max(rawQty, pQty), 1);
+                string memFile = SharedFieldMemoryService.GetMemoryFilePath(data.GetValueOrDefault("prod_order", ""), pdfPath);
+                bool hasMem = !string.IsNullOrEmpty(memFile) && File.Exists(memFile);
+
+                int copiesToPrint = 1;
+                string orderQtyStr;
+                if (hasMem)
+                {
+                    if (!int.TryParse(data.GetValueOrDefault("print_copies", "1"), out copiesToPrint) || copiesToPrint < 1)
+                        copiesToPrint = 1;
+                    orderQtyStr = data.GetValueOrDefault("order_qty", "0001");
+                }
+                else
+                {
+                    int.TryParse(data.GetValueOrDefault("order_qty", "1"), out int rawQty);
+                    int.TryParse(data.GetValueOrDefault("print_copies", "1"), out int pQty);
+                    int totalQty = Math.Max(Math.Max(rawQty, pQty), 1);
+                    orderQtyStr = totalQty.ToString("D4");
+                }
+
+                string custShort = data.TryGetValue("customer_short", out string? savedCustShort) && !string.IsNullOrWhiteSpace(savedCustShort)
+                    ? savedCustShort
+                    : _lookup.LookupCompanyShort(data.GetValueOrDefault("customer_name", ""));
+
+                bool rowUseCln = data.TryGetValue("use_cln", out string? savedUseCln) && bool.TryParse(savedUseCln, out bool bCln)
+                    ? bCln
+                    : chkUseCln.Checked;
+                string rowClnTxt = data.TryGetValue("cln_text", out string? savedClnTxt) && !string.IsNullOrEmpty(savedClnTxt)
+                    ? savedClnTxt
+                    : txtClnText.Text;
 
                 var fields = new Dictionary<string, string>
                 {
@@ -3775,12 +3932,12 @@ namespace RickyLabelPrintApp
                     ["prod_order"] = data.GetValueOrDefault("prod_order", ""),
                     ["sales_order"] = data.GetValueOrDefault("sales_order", ""),
                     ["item_no"] = data.GetValueOrDefault("item_no", ""),
-                    ["customer_short"] = _lookup.LookupCompanyShort(data.GetValueOrDefault("customer_name", "")),
+                    ["customer_short"] = custShort,
                     ["mat_no"] = data.GetValueOrDefault("mat_no", ""),
                     ["customer_po"] = data.GetValueOrDefault("customer_po", ""),
                     ["cust_mat_no"] = data.GetValueOrDefault("cust_mat_no", ""),
                     ["cust_job_no"] = data.GetValueOrDefault("cust_job_no", ""),
-                    ["order_qty"] = totalQty.ToString("D4"),
+                    ["order_qty"] = orderQtyStr,
                     ["runner_blk_qty"] = data.GetValueOrDefault("runner_blk_qty", ""),
                     ["rail_length"] = data.GetValueOrDefault("rail_length", ""),
                     ["t1_length"] = data.GetValueOrDefault("t1_length", ""),
@@ -3788,7 +3945,7 @@ namespace RickyLabelPrintApp
                     ["bs_length"] = data.GetValueOrDefault("bs_length", "")
                 };
 
-                var (zpl, err) = ZPLGenerator.GenerateFromTemplate(tmpl, _cfg.GetTemplateDir(), fields, 1, useCln, clnTxt);
+                var (zpl, err) = ZPLGenerator.GenerateFromTemplate(tmpl, _cfg.GetTemplateDir(), fields, copiesToPrint, rowUseCln, rowClnTxt);
                 if (err != null || zpl == null)
                 {
                     row.Cells["PrintState"].Value = "Parse Fail ❌";
@@ -3799,7 +3956,7 @@ namespace RickyLabelPrintApp
                 var (ok, _) = PrinterService.SendZpl(zebraPrinter, zpl);
                 if (ok)
                 {
-                    PrintAnalyticsService.LogPrint(fields["prod_order"], tmpl, 1);
+                    PrintAnalyticsService.LogPrint(fields["prod_order"], tmpl, copiesToPrint);
                     row.Cells["PrintState"].Value = "Printed ✅";
                     row.Cells["SelectPrint"].Value = false;
                     printed++;
@@ -3856,6 +4013,12 @@ namespace RickyLabelPrintApp
 
         private void PreviewLabel()
         {
+            if (_fieldSaveDebounceTimer != null && _fieldSaveDebounceTimer.Enabled)
+            {
+                _fieldSaveDebounceTimer.Stop();
+                SaveCurrentFieldsToNetwork();
+            }
+
             var (zpl, err) = BuildCurrentZpl();
             if (err != null || zpl == null) { MessageBox.Show(err, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
 
