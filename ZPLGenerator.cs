@@ -87,11 +87,11 @@ namespace RickyLabelPrintApp
                     ["^FDR1605104231^FS"] = $"^FD{colF}^FS",
                     ["^FDR160510331^FS"] = $"^FD{colF}^FS",
                     ["^FD4000^FS"] = $"^FD{railLen}^FS",
+                    ["^FD10^FS"] = $"^FD{colD}^FS",
                     ["^FDT1IN^FS"] = $"^FD{t1Len}^FS",
                     ["^FDJCS^FS"] = $"^FD{colE}^FS",
                     ["^FD22551111^FS"] = $"^FD{colB}^FS",
                     ["^FD3278091^FS"] = $"^FD{colC}^FS",
-                    ["^FD10^FS"] = $"^FD{colD}^FS",
                     ["^FD2026300561 - 0^FS"] = $"^FD{cpo}^FS",
                     ["^FDCust MatIN^FS"] = $"^FD{cmat}^FS",
                     ["^FDJob NoIN^FS"] = $"^FD{cjob}^FS",
@@ -178,8 +178,13 @@ namespace RickyLabelPrintApp
 
             replacements["^PQ1,0,1,Y"] = $"^PQ{copies},0,1,Y";
 
-            foreach (var kv in replacements)
-                zpl = zpl.Replace(kv.Key, kv.Value);
+            // Single-pass replacement so a replaced value (e.g. T1 = ^FD10^FS) is never overwritten
+            // by a subsequent placeholder key (e.g. Item No placeholder ^FD10^FS -> ^FD20^FS).
+            if (replacements.Count > 0)
+            {
+                string pattern = string.Join("|", replacements.Keys.Select(Regex.Escape));
+                zpl = Regex.Replace(zpl, pattern, m => replacements[m.Value]);
+            }
 
             return (zpl, null);
         }
