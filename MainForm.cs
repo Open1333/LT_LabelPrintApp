@@ -97,9 +97,17 @@ namespace RickyLabelPrintApp
         private const string PublishManifestPath = @"\\bosch.com\Dfsrb\DfsSG\DIV\DC\DCSG\SHARED_FA\Workshop\DCL-LT\label-LT\LabelApp\Publish\RickyLabelPrintApp.application";
         private void StartAutoUpdateCheck()
         {
-            _updateTimer = new System.Windows.Forms.Timer { Interval = 5 * 60 * 1000 }; // every 5 mins
+            _updateTimer = new System.Windows.Forms.Timer { Interval = 60 * 1000 }; // Check every 60s
             _updateTimer.Tick += async (s, e) => await CheckForNetworkUpdateAsync();
             _updateTimer.Start();
+
+            // Also run an initial check 5 seconds after startup
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(5000);
+                if (!IsDisposed && IsHandleCreated)
+                    BeginInvoke(new Action(async () => await CheckForNetworkUpdateAsync()));
+            });
         }
 
         private async Task CheckForNetworkUpdateAsync()
@@ -107,6 +115,10 @@ namespace RickyLabelPrintApp
             try
             {
                 if (Debugger.IsAttached) return;
+
+                // Never interrupt an active SAP Batch Automation run
+                if (_sapBatch != null && _sapBatch.IsRunning) return;
+
                 string? envVer = Environment.GetEnvironmentVariable("ClickOnce_CurrentVersion");
                 var asmVer = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
                 string currentVerStr = !string.IsNullOrWhiteSpace(envVer)
@@ -118,6 +130,8 @@ namespace RickyLabelPrintApp
 
                 string xml = await File.ReadAllTextAsync(PublishManifestPath);
                 var doc = System.Xml.Linq.XDocument.Parse(xml);
+
+                // Read the deployment <assemblyIdentity> version from the .application manifest
                 string? serverVerStr = doc.Descendants()
                     .FirstOrDefault(x => x.Name.LocalName == "assemblyIdentity")
                     ?.Attribute("version")?.Value;
@@ -128,17 +142,30 @@ namespace RickyLabelPrintApp
                 {
                     _updateTimer?.Stop();
 
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    // Flush any unsaved field edits before closing
+                    if (_fieldSaveDebounceTimer != null && _fieldSaveDebounceTimer.Enabled)
                     {
-                        FileName = PublishManifestPath,
-                        UseShellExecute = true
+                        _fieldSaveDebounceTimer.Stop();
+                        SaveCurrentFieldsToNetwork();
+                    }
+                    SaveBatchState();
+
+                    // Wait 2 seconds in a detached shell so this process exits completely
+                    // before ClickOnce launches the updated version (prevents file-lock/cache issues)
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = $"/c timeout /t 2 /nobreak >nul & start \"\" \"{PublishManifestPath}\"",
+                        CreateNoWindow = true,
+                        UseShellExecute = false
                     });
-                    Application.Exit();
+
+                    Environment.Exit(0);
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore temporary network hiccups; retries on next tick
+                Debug.WriteLine($"Auto-update check failed: {ex.Message}");
             }
         }
         public MainForm()
